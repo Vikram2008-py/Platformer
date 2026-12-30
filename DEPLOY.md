@@ -36,7 +36,10 @@ python -m pygbag --build .
    - **Branch**: `main`
    - **Build Command**: *(leave blank)*
    - **Publish Directory**: `build/web`
+   - **Environment Variable** *(optional safety net)*: `SKIP_INSTALL_DEPS` = `true`
 5. Click **Create Static Site**.
+
+*(Local dependencies live in `requirements-dev.txt` so Render does not auto-install `pygame` during static deploys.)*
 
 ### Option 2: Render Blueprint (`render.yaml`)
 1. Push `render.yaml` and `build/web/` to GitHub.

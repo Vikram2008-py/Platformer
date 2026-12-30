@@ -4,6 +4,9 @@ services:
     runtime: static
     buildCommand: ""
     staticPublishPath: ./build/web
+    envVars:
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
     headers:
       - path: /index.html
         name: Cache-Control
