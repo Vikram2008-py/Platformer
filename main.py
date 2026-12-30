@@ -47,10 +47,10 @@ SCARF_SEGMENT_LEN = 6.2
 # ---------------------------------------------------------------------------
 # Asset & Surface Helpers
 # ---------------------------------------------------------------------------
-def load_image(filename: str, size: tuple[int, int], alpha: bool = True) -> pygame.Surface:
+def load_image(filename: str, size: tuple[int, int] | None = None, alpha: bool = True) -> pygame.Surface:
     image = pygame.image.load(str(ASSETS_DIR / filename))
     image = image.convert_alpha() if alpha else image.convert()
-    if image.get_size() != size:
+    if size is not None and image.get_size() != size:
         image = pygame.transform.smoothscale(image, size)
     return image
 
@@ -214,24 +214,22 @@ class ScarfTrail:
                 node[1] = prev_y + dy * scale
 
     def draw(self, surface: pygame.Surface, ox: int = 0, oy: int = 0) -> None:
-        # Back shadow/outline ribbon
+        # Glowing Infinity energy ribbon during dash
         for i in range(SCARF_NODES - 1):
             p1 = (round(self.nodes[i][0] + ox), round(self.nodes[i][1] + oy))
             p2 = (round(self.nodes[i + 1][0] + ox), round(self.nodes[i + 1][1] + oy))
-            thickness = max(2, round(7.5 - i * 0.95))
-            pygame.draw.line(surface, (46, 20, 96), p1, p2, thickness + 2)
-        # Main vibrant violet scarf
+            thickness = max(2, round(8.0 - i * 0.95))
+            pygame.draw.line(surface, (168, 85, 247), p1, p2, thickness + 2)
         for i in range(SCARF_NODES - 1):
             p1 = (round(self.nodes[i][0] + ox), round(self.nodes[i][1] + oy))
             p2 = (round(self.nodes[i + 1][0] + ox), round(self.nodes[i + 1][1] + oy))
-            thickness = max(2, round(6.5 - i * 0.9))
-            color = (118, 52, 224) if i < 4 else (142, 82, 242)
+            thickness = max(2, round(5.5 - i * 0.7))
+            color = (253, 224, 71) if i < 3 else (217, 70, 239)
             pygame.draw.line(surface, color, p1, p2, thickness)
-        # Subtle highlight on upper tail
         for i in range(SCARF_NODES - 2):
-            p1 = (round(self.nodes[i][0] + ox), round(self.nodes[i][1] - 1 + oy))
-            p2 = (round(self.nodes[i + 1][0] + ox), round(self.nodes[i + 1][1] - 1 + oy))
-            pygame.draw.line(surface, (190, 158, 252), p1, p2, 1)
+            p1 = (round(self.nodes[i][0] + ox), round(self.nodes[i][1] + oy))
+            p2 = (round(self.nodes[i + 1][0] + ox), round(self.nodes[i + 1][1] + oy))
+            pygame.draw.line(surface, (255, 250, 210), p1, p2, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +238,7 @@ class ScarfTrail:
 async def main() -> None:
     pygame.init()
     screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
-    pygame.display.set_caption("Platformer")
+    pygame.display.set_caption("Thanos Platformer")
     clock = pygame.time.Clock()
 
     # Load images (relative paths for web/Linux compatibility)
@@ -248,13 +246,27 @@ async def main() -> None:
     platform0_img = load_image("platform0.png", (600, 100), alpha=True)
     platform1_img = load_image("platform1.png", (200, 50), alpha=True)
     platform2_img = load_image("platform2.png", (200, 50), alpha=True)
-    char_right = load_image("character.png", CHAR_SIZE, alpha=True)
-    char_left = pygame.transform.flip(char_right, True, False)
 
-    ghost_violet_right = make_ghost_tint(char_right, (145, 95, 255))
-    ghost_violet_left = make_ghost_tint(char_left, (145, 95, 255))
-    ghost_cyan_right = make_ghost_tint(char_right, (105, 225, 255))
-    ghost_cyan_left = make_ghost_tint(char_left, (105, 225, 255))
+    # Load matched animation frames (idle, 4-frame walk cycle, jump, fall)
+    idle_right = load_image("character.png", CHAR_SIZE, alpha=True)
+    idle_left = pygame.transform.flip(idle_right, True, False)
+
+    walk_right = [load_image(f"walk_{i}.png", alpha=True) for i in range(4)]
+    walk_left = [pygame.transform.flip(s, True, False) for s in walk_right]
+
+    jump_right = load_image("jump.png", alpha=True)
+    jump_left = pygame.transform.flip(jump_right, True, False)
+
+    fall_right = load_image("fall.png", alpha=True)
+    fall_left = pygame.transform.flip(fall_right, True, False)
+
+    # Tinted ghost silhouettes (Power Purple & Mind Gold) for dash & double jump
+    ghost_violet_jump_r = make_ghost_tint(jump_right, (217, 110, 255))
+    ghost_violet_jump_l = make_ghost_tint(jump_left, (217, 110, 255))
+    ghost_violet_walk_r = [make_ghost_tint(s, (217, 110, 255)) for s in walk_right]
+    ghost_violet_walk_l = [make_ghost_tint(s, (217, 110, 255)) for s in walk_left]
+    ghost_cyan_jump_r = make_ghost_tint(jump_right, (253, 224, 71))
+    ghost_cyan_jump_l = make_ghost_tint(jump_left, (253, 224, 71))
     shadow_base = create_shadow_surface(64, 16)
 
     # Platforms (offsets match original walkable surfaces: 293, 198, 195)
@@ -333,6 +345,9 @@ async def main() -> None:
     # Animation state
     elapsed = 0.0
     run_phase = 0.0
+    walk_anim_time = 0.0
+    walk_frame_idx = 0
+    last_contact_frame = -1
     step_dust_timer = 0.0
     scale_x = 1.0
     scale_y = 1.0
@@ -370,7 +385,15 @@ async def main() -> None:
             )
 
     def spawn_spark_burst(x: float, y: float, count: int, direction: int = 0) -> None:
-        palette = [(167, 139, 250), (196, 165, 255), (125, 211, 252), (245, 240, 255)]
+        # 6 Infinity Stone colors (Power, Space, Reality, Soul, Time, Mind)
+        palette = [
+            (217, 70, 239),
+            (56, 189, 248),
+            (239, 68, 68),
+            (249, 115, 22),
+            (34, 197, 94),
+            (253, 224, 71),
+        ]
         for _ in range(count):
             base_vx = -direction * rng.uniform(1.8, 5.2) if direction else rng.uniform(-3.6, 3.6)
             particles.append(
@@ -428,9 +451,9 @@ async def main() -> None:
         scale_x = 0.78
         scale_y = 1.26
         if is_double:
-            rings.append(RingEffect(char_x, char_bottom - 4, 34, 0.28, (196, 165, 255), flatten=0.35))
-            spawn_spark_burst(char_x, char_bottom - 4, 10)
-            spawn_afterimage(ghost_cyan_right if facing == 1 else ghost_cyan_left, (round(char_x), round(char_bottom)))
+            rings.append(RingEffect(char_x, char_bottom - 4, 38, 0.30, (253, 224, 71), flatten=0.35))
+            spawn_spark_burst(char_x, char_bottom - 4, 14)
+            spawn_afterimage(ghost_cyan_jump_r if facing == 1 else ghost_cyan_jump_l, (round(char_x), round(char_bottom)))
         else:
             spawn_dust(char_x, char_bottom, 7, spread_vx=2.6)
 
@@ -449,7 +472,7 @@ async def main() -> None:
         scale_y = 0.74
         add_shake(3.0, 0.11)
         spawn_spark_burst(char_x, char_bottom - 30, 11, direction=dash_dir)
-        rings.append(RingEffect(char_x - dash_dir * 8, char_bottom - 28, 32, 0.22, (125, 211, 252), flatten=0.8))
+        rings.append(RingEffect(char_x - dash_dir * 8, char_bottom - 28, 36, 0.24, (253, 224, 71), flatten=0.8))
 
     def get_current_shadow() -> tuple[float, float, float] | None:
         """Find closest platform surface directly beneath character for contact shadow."""
@@ -581,7 +604,10 @@ async def main() -> None:
             char_x += vx * step
             if dash_ghost_timer <= 0:
                 dash_ghost_timer = 0.028
-                g_surf = ghost_violet_right if dash_dir == 1 else ghost_violet_left
+                if on_ground:
+                    g_surf = ghost_violet_walk_r[walk_frame_idx] if dash_dir == 1 else ghost_violet_walk_l[walk_frame_idx]
+                else:
+                    g_surf = ghost_violet_jump_r if dash_dir == 1 else ghost_violet_jump_l
                 spawn_afterimage(g_surf, (round(char_x), round(char_bottom)))
             if dash_timer <= 0:
                 vx *= 0.48
@@ -641,42 +667,52 @@ async def main() -> None:
         if char_bottom - CHAR_SIZE[1] > SCREEN_HEIGHT + 25:
             reset_player(with_effect=True)
 
-        # Animation updates
+        # Animation updates (multi-frame walk cycle + jump/fall poses)
         speed_ratio = abs(vx) / MAX_RUN_SPEED
         if on_ground and abs(vx) > 0.45 and dash_timer <= 0:
-            run_phase += dt * (9.5 + speed_ratio * 8.5)
-            step_dust_timer -= dt
-            if step_dust_timer <= 0:
-                step_dust_timer = 0.13
+            walk_fps = 6.5 + speed_ratio * 6.5
+            walk_anim_time += dt * walk_fps
+            walk_frame_idx = int(walk_anim_time) % 4
+            run_phase += dt * (8.5 + speed_ratio * 7.5)
+            # Sync footstep dust puffs to stride contact frames (0 and 2)
+            if walk_frame_idx in (0, 2) and walk_frame_idx != last_contact_frame:
+                last_contact_frame = walk_frame_idx
                 particles.append(
                     Particle(
                         x=char_x - facing * 10 + rng.uniform(-3, 3),
                         y=char_bottom - 2,
                         vx=-facing * rng.uniform(0.6, 1.8),
                         vy=rng.uniform(-1.1, -0.3),
-                        size=rng.uniform(2.5, 4.8),
+                        size=rng.uniform(2.5, 4.6),
                         life=rng.uniform(0.18, 0.30),
                         color=(235, 240, 255),
                         gravity=0.02,
                     )
                 )
-            target_tilt = -facing * 9.0 * speed_ratio
+            elif walk_frame_idx not in (0, 2):
+                last_contact_frame = -1
+            target_tilt = -facing * 6.0 * speed_ratio
             target_sx = 1.0
             target_sy = 1.0
         elif dash_timer > 0:
-            target_tilt = -dash_dir * 16.0
-            target_sx = 1.24
-            target_sy = 0.80
+            target_tilt = -dash_dir * 13.0
+            target_sx = 1.18
+            target_sy = 0.86
         elif not on_ground:
-            target_tilt = -vx * 2.2 - max(-1.0, min(1.0, vy / 8.0)) * facing * 5.0
-            target_sx = 1.0 - min(0.14, abs(vy) * 0.018)
-            target_sy = 1.0 + min(0.16, abs(vy) * 0.02)
+            walk_frame_idx = 0
+            last_contact_frame = -1
+            target_tilt = -vx * 1.4
+            target_sx = 1.0 - min(0.08, abs(vy) * 0.01)
+            target_sy = 1.0 + min(0.10, abs(vy) * 0.012)
         else:
             # Gentle idle breathing
+            walk_frame_idx = 0
+            walk_anim_time = 0.0
+            last_contact_frame = -1
             breath = math.sin(elapsed * 3.1)
             target_tilt = 0.0
-            target_sx = 1.0 - breath * 0.018
-            target_sy = 1.0 + breath * 0.028
+            target_sx = 1.0 - breath * 0.015
+            target_sy = 1.0 + breath * 0.022
 
         # Smooth spring-like return toward target pose
         lerp_rate = min(1.0, dt * 15.0)
@@ -782,11 +818,21 @@ async def main() -> None:
             pygame.draw.circle(ps, (*p.color, round(230 * ratio)), (radius, radius), radius)
             screen.blit(ps, (round(p.x - radius + ox), round(p.y - radius + oy)))
 
-        # Flowing purple scarf (behind character)
-        scarf.draw(screen, ox, oy)
+        # Choose active sprite frame based on state (dash / jump / fall / walk / idle)
+        if dash_timer > 0:
+            base_char = (walk_right[walk_frame_idx] if facing == 1 else walk_left[walk_frame_idx]) if on_ground else (jump_right if facing == 1 else jump_left)
+            scarf.draw(screen, ox, oy)  # Extra flowing trail during high-speed dash
+        elif not on_ground:
+            if vy < 0.35:
+                base_char = jump_right if facing == 1 else jump_left
+            else:
+                base_char = fall_right if facing == 1 else fall_left
+        elif abs(vx) > 0.45:
+            base_char = walk_right[walk_frame_idx] if facing == 1 else walk_left[walk_frame_idx]
+        else:
+            base_char = idle_right if facing == 1 else idle_left
 
-        # Character with pose (squash/stretch, lean tilt, sprint bounce)
-        base_char = char_right if facing == 1 else char_left
+        # Character with subtle pose polish (squash/stretch, lean tilt, sprint bounce)
         posed_char, bounce_y = compute_pose_surface(base_char)
         char_rect = posed_char.get_rect(midbottom=(round(char_x + ox), round(char_bottom - bounce_y + oy)))
         screen.blit(posed_char, char_rect)
@@ -796,12 +842,14 @@ async def main() -> None:
         # -------------------------------------------------------------------
         screen.blit(hud_bg, (16, 16))
         screen.blit(hud_jump_label, (28, 25))
+        # Jump pips styled like Power & Mind Infinity Stones
+        pip_colors = [(217, 70, 239), (253, 224, 71)]
         for i in range(2):
             cx = 86 + i * 24
             cy = 32
             if i < jumps_left:
-                pygame.draw.circle(screen, (167, 139, 250), (cx, cy), 7)
-                pygame.draw.circle(screen, (238, 228, 255), (cx - 2, cy - 2), 2)
+                pygame.draw.circle(screen, pip_colors[i], (cx, cy), 7)
+                pygame.draw.circle(screen, (255, 252, 230), (cx - 2, cy - 2), 2)
             else:
                 pygame.draw.circle(screen, (52, 46, 78), (cx, cy), 7)
                 pygame.draw.circle(screen, (120, 108, 160), (cx, cy), 7, width=1)
