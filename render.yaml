@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: platformer-game
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: ./build/web
+    headers:
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff

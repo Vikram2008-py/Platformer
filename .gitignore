@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+build/web-cache/
+build/version.txt
+.vscode/
+.idea/
+.DS_Store
