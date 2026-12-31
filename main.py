@@ -10,7 +10,11 @@ from __future__ import annotations
 import asyncio
 import math
 import random
+import sys
+from pathlib import Path
 import pygame
+
+ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "platformer"
 
 from battlefield import Battlefield, FLOOR_Y
 from engine_audio import AudioEngine
@@ -77,8 +81,8 @@ def build_p2_controls(keys, just_down: set[int]) -> dict[str, bool | int]:
 
 
 def set_display_mode(width: int, height: int, fullscreen: bool) -> tuple[pygame.Surface, bool]:
-    """Open display in fullscreen (scaled to logical 1280x720) with safe fallback."""
-    if fullscreen:
+    """Open display in fullscreen on desktop; on Web/Emscripten use windowed canvas (already 100% viewport)."""
+    if fullscreen and sys.platform != "emscripten":
         scaled_flag = getattr(pygame, "SCALED", 0)
         full_flag = getattr(pygame, "FULLSCREEN", 0)
         for flags in (full_flag | scaled_flag, full_flag):
@@ -88,7 +92,7 @@ def set_display_mode(width: int, height: int, fullscreen: bool) -> tuple[pygame.
                 return pygame.display.set_mode((width, height), flags), True
             except Exception:
                 pass
-    return pygame.display.set_mode((width, height)), False
+    return pygame.display.set_mode((width, height)), (sys.platform == "emscripten")
 
 
 async def main() -> None:
@@ -100,7 +104,7 @@ async def main() -> None:
 
     ui = UIManager(SCREEN_WIDTH, SCREEN_HEIGHT)
     space_preload = pygame.transform.smoothscale(
-        pygame.image.load("assets/platformer/space_planet.png").convert(),
+        pygame.image.load(str(ASSETS_DIR / "space_planet.png")).convert(),
         (SCREEN_WIDTH, SCREEN_HEIGHT),
     )
 
@@ -125,12 +129,12 @@ async def main() -> None:
         if step_idx == 0:
             battlefield = Battlefield(SCREEN_WIDTH, SCREEN_HEIGHT)
         elif step_idx == 1:
-            thor_showcase = pygame.image.load("assets/platformer/thor_idle.png").convert_alpha()
-            mjolnir_showcase = pygame.image.load("assets/platformer/mjolnir.png").convert_alpha()
-            portrait_thor = pygame.image.load("assets/platformer/portrait_thor.png").convert_alpha()
+            thor_showcase = pygame.image.load(str(ASSETS_DIR / "thor_idle.png")).convert_alpha()
+            mjolnir_showcase = pygame.image.load(str(ASSETS_DIR / "mjolnir.png")).convert_alpha()
+            portrait_thor = pygame.image.load(str(ASSETS_DIR / "portrait_thor.png")).convert_alpha()
         elif step_idx == 2:
-            thanos_showcase = pygame.image.load("assets/platformer/character.png").convert_alpha()
-            portrait_thanos = pygame.image.load("assets/platformer/portrait_thanos.png").convert_alpha()
+            thanos_showcase = pygame.image.load(str(ASSETS_DIR / "character.png")).convert_alpha()
+            portrait_thanos = pygame.image.load(str(ASSETS_DIR / "portrait_thanos.png")).convert_alpha()
         elif step_idx == 3:
             vfx = VFXEngine()
             camera = CinematicCamera(SCREEN_WIDTH, SCREEN_HEIGHT)
