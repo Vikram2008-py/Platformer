@@ -225,8 +225,11 @@ class UIManager:
         self.draw_text_shadow(surf, "SETTINGS", self.f_title, (255, 228, 112), (self.width // 2, 74))
 
         labels = [
+            f"MASTER VOLUME:  {int(settings['master_vol'] * 100)}%",
             f"MUSIC VOLUME:  {int(settings['music_vol'] * 100)}%",
-            f"SFX VOLUME:  {int(settings['sfx_vol'] * 100)}%",
+            f"COMBAT SFX VOLUME:  {int(settings['sfx_vol'] * 100)}%",
+            f"CHARACTER VOICE:  {int(settings['voice_vol'] * 100)}%",
+            f"ENVIRONMENT / AMBIENCE:  {int(settings['amb_vol'] * 100)}%",
             f"GRAPHICS QUALITY:  {settings['quality_name'].upper()}",
             f"SCREEN SHAKE:  {'ON' if settings['shake'] else 'OFF'}",
             f"CINEMATIC INTRO:  {'ON' if settings['cinematics'] else 'OFF'}",
@@ -236,7 +239,7 @@ class UIManager:
         ]
         for b, txt in zip(buttons, labels):
             b.label = txt
-            b.draw(surf, self.f_sm)
+            b.draw(surf, self.f_xs)
 
     def draw_hud(
         self,

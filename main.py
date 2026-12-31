@@ -88,10 +88,13 @@ async def main() -> None:
     battlefield = Battlefield(SCREEN_WIDTH, SCREEN_HEIGHT)
     ui = UIManager(SCREEN_WIDTH, SCREEN_HEIGHT)
 
-    # Settings state
+    # Settings state (5 independent audio buses + visual/display toggles)
     settings = {
+        "master_vol": audio.master_volume,
         "music_vol": audio.music_volume,
         "sfx_vol": audio.sfx_volume,
+        "voice_vol": audio.voice_volume,
+        "amb_vol": audio.ambience_volume,
         "quality_name": "High",
         "quality": 1.0,
         "shake": True,
@@ -119,8 +122,8 @@ async def main() -> None:
     ]
     controls_back_btn = Button(pygame.Rect(SCREEN_WIDTH // 2 - 120, 628, 240, 48), "BACK TO MENU", (168, 139, 250), "back")
     settings_buttons = [
-        Button(pygame.Rect(SCREEN_WIDTH // 2 - 220, 140 + i * 64, 440, 50), "", (168, 139, 250), act)
-        for i, act in enumerate(["music", "sfx", "quality", "shake", "cinematics", "mute", "fullscreen", "back"])
+        Button(pygame.Rect(SCREEN_WIDTH // 2 - 225, 118 + i * 50, 450, 42), "", (168, 139, 250), act)
+        for i, act in enumerate(["master", "music", "sfx", "voice", "ambience", "quality", "shake", "cinematics", "mute", "fullscreen", "back"])
     ]
     victory_buttons = [
         Button(pygame.Rect(SCREEN_WIDTH // 2 - 260, 535, 240, 54), "REMATCH", (217, 70, 239), "rematch"),
@@ -152,8 +155,11 @@ async def main() -> None:
     audio.play_music("intro")
 
     def apply_settings() -> None:
-        audio.set_music_volume(settings["music_vol"])
-        audio.set_sfx_volume(settings["sfx_vol"])
+        audio.set_volume("master", settings["master_vol"])
+        audio.set_volume("music", settings["music_vol"])
+        audio.set_volume("sfx", settings["sfx_vol"])
+        audio.set_volume("voice", settings["voice_vol"])
+        audio.set_volume("ambience", settings["amb_vol"])
         if audio.muted != settings["muted"]:
             audio.toggle_mute()
         vfx.quality = settings["quality"]
@@ -186,14 +192,11 @@ async def main() -> None:
 
     def handle_settings_action(action: str) -> None:
         nonlocal screen, state
-        if action == "music":
-            settings["music_vol"] = round((settings["music_vol"] + 0.2) % 1.2, 2)
-            if settings["music_vol"] > 1.0:
-                settings["music_vol"] = 0.0
-        elif action == "sfx":
-            settings["sfx_vol"] = round((settings["sfx_vol"] + 0.2) % 1.2, 2)
-            if settings["sfx_vol"] > 1.0:
-                settings["sfx_vol"] = 0.0
+        if action in ("master", "music", "sfx", "voice", "ambience"):
+            key_map = {"master": "master_vol", "music": "music_vol", "sfx": "sfx_vol", "voice": "voice_vol", "ambience": "amb_vol"}
+            k = key_map[action]
+            nxt = round(settings[k] + 0.2, 2)
+            settings[k] = 0.0 if nxt > 1.05 else min(1.0, nxt)
         elif action == "quality":
             cycle = [("High", 1.0), ("Medium", 0.75), ("Low", 0.5)]
             idx = [c[0] for c in cycle].index(settings["quality_name"])
@@ -292,7 +295,7 @@ async def main() -> None:
             return
         intro_time += dt
         t = intro_time
-        battlefield.update(dt, elapsed, vfx, settings["quality"])
+        battlefield.update(dt, elapsed, vfx, settings["quality"], audio=audio)
         vfx.update(dt, dt * 60.0, FLOOR_Y)
 
         if t < 3.6:
@@ -406,6 +409,7 @@ async def main() -> None:
             if ev.type == pygame.QUIT:
                 running = False
             elif ev.type == pygame.KEYDOWN:
+                audio.unlock()
                 just_down.add(ev.key)
                 if ev.key == pygame.K_F11:
                     handle_settings_action("fullscreen")
@@ -424,7 +428,38 @@ async def main() -> None:
                     elif state == "MENU" and ev.key == pygame.K_ESCAPE:
                         running = False
             elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+                audio.unlock()
                 clicked_pos = ev.pos
+
+        # Real-time audio engine tick (delayed layers, duck recovery, dynamic ambience mix)
+        audio.listener_x = camera.cx
+        if state == "MENU":
+            audio.set_ambience_mix(wind=0.22, storm=0.05, fire=0.0, cosmic=0.32)
+        elif state == "INTRO":
+            audio.set_ambience_mix(wind=0.35, storm=0.65 if intro_time >= 6.6 else 0.15, fire=0.25 if intro_time >= 3.6 else 0.0, cosmic=0.45)
+        elif state == "FIGHT" and not paused:
+            close_duck = 0.55 if camera.cinematic_override else 1.0
+            audio.set_ambience_mix(
+                wind=0.32 * close_duck,
+                storm=(0.22 + battlefield.storm_intensity * 0.72) * close_duck,
+                fire=0.28 * close_duck,
+                cosmic=(0.24 + (0.38 if (p1.state == "ultimate" or p2.state == "ultimate") else 0.0)) * close_duck,
+            )
+            # Dynamic music intensity escalation when either fighter is below 40% HP
+            min_hp_pct = min(p1.hp / p1.max_hp, p2.hp / p2.max_hp)
+            if p1.state != "ultimate" and p2.state != "ultimate":
+                want_track = "intense" if min_hp_pct <= 0.40 else "battle"
+                if audio.current_track != want_track:
+                    audio.play_music(want_track, fade_ms=800)
+        elif state == "VICTORY":
+            audio.set_ambience_mix(wind=0.12, storm=0.0, fire=0.08, cosmic=0.12)
+        else:
+            audio.set_ambience_mix(wind=0.14, storm=0.05, fire=0.0, cosmic=0.18)
+
+        # Thanos vibrating Energy Shield hum while blocking
+        shield_f = p1 if (state == "FIGHT" and not paused and p1.blocking and p1.char_id == "thanos") else (p2 if (state == "FIGHT" and not paused and p2.blocking and p2.char_id == "thanos") else None)
+        audio.set_shield_hum(shield_f is not None, shield_f.x if shield_f is not None else 640.0)
+        audio.update(raw_dt)
 
         keys = pygame.key.get_pressed()
 
@@ -515,7 +550,7 @@ async def main() -> None:
                             p2.x = max(STAGE_LEFT, p2.x - push)
 
                     update_projectiles(sim_dt, step)
-                    battlefield.update(sim_dt, elapsed, vfx, settings["quality"])
+                    battlefield.update(sim_dt, elapsed, vfx, settings["quality"], audio=audio)
                     vfx.update(sim_dt, step, FLOOR_Y)
 
                     # Check KO or Time Up
@@ -532,12 +567,13 @@ async def main() -> None:
                             winner = None
                         state = "VICTORY"
                         victory_timer = 0.0
-                        audio.play_music("victory", fade_ms=400)
                         if winner is not None:
-                            audio.play_sfx("victory_fanfare", 0.9)
+                            audio.play_music("victory", fade_ms=500)
+                            audio.play_event("interface/ult_ready", x=winner.x, bus="sfx", volume=0.9, priority=5)
                             camera.focus_point(winner.x, winner.y - 68, zoom=1.36, duration=3.0)
                         else:
-                            audio.play_sfx("defeat_sting", 0.9)
+                            audio.play_music("defeat", fade_ms=500)
+                            audio.play_event("thanos/reactions/ko_fall", x=640.0, bus="voice", volume=0.9, priority=5)
 
                 camera.track_fighters(p1.x, p1.y, p2.x, p2.y)
                 camera.update(raw_dt)
@@ -582,7 +618,7 @@ async def main() -> None:
             if sim_dt > 0:
                 p1.update(sim_dt, sim_dt * 60.0, elapsed, {}, p2, projectiles, battlefield, vfx, camera, audio)
                 p2.update(sim_dt, sim_dt * 60.0, elapsed, {}, p1, projectiles, battlefield, vfx, camera, audio)
-                battlefield.update(sim_dt, elapsed, vfx, settings["quality"])
+                battlefield.update(sim_dt, elapsed, vfx, settings["quality"], audio=audio)
                 vfx.update(sim_dt, sim_dt * 60.0, FLOOR_Y)
             if firework_timer <= 0:
                 firework_timer = 0.55
@@ -614,6 +650,7 @@ async def main() -> None:
         pygame.display.update()
         await asyncio.sleep(0)
 
+    audio.dispose()
     pygame.quit()
 
 

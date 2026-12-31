@@ -194,6 +194,10 @@ class Fighter:
         self.footstep_flag = False
         self.hit_glow = 0.0
         self.glow_eyes = False
+        self._breath_timer = 2.0
+        self._stone_idx = 0
+        self._attack_swing_played = False
+        self._ultimate_silence_played = False
 
         # Stats reset per match
         self.total_damage_dealt = 0.0
@@ -271,6 +275,7 @@ class Fighter:
         self.active_move = spec
         self.move_timer = 0.0
         self.move_hit_applied = False
+        self._attack_swing_played = False
         self.blocking = False
         # Small forward lunge for punchy feel
         if self.on_ground:
@@ -279,8 +284,11 @@ class Fighter:
             self.vy = min(self.vy, 10.5)
         self.scale_x = 1.18 if spec.is_heavy else 1.10
         self.scale_y = 0.88 if spec.is_heavy else 0.94
-        if audio:
-            audio.play_sfx("whoosh", 0.65)
+        # Mechanical gauntlet prep sound on Thanos heavy windup (synced to start of windup!)
+        if audio and self.char_id == "thanos" and spec.is_heavy:
+            audio.play_event("thanos/attacks/gauntlet_move", x=self.x, bus="sfx", volume=0.72, priority=2)
+        elif audio and self.char_id == "thor" and spec.is_heavy:
+            audio.play_event("thor/lightning/charge", x=self.x, bus="sfx", volume=0.45, priority=2)
         return True
 
     def start_dodge(self, direction: int, vfx: VFXEngine, audio=None) -> bool:
@@ -299,7 +307,7 @@ class Fighter:
         vfx.spawn_dust(self.x, self.y, 7, spread=3.5, color=self.accent_color)
         vfx.spawn_afterimage(self.sprites.ghost_tint_r if d == 1 else self.sprites.ghost_tint_l, (round(self.x), round(self.y)), life=0.22)
         if audio:
-            audio.play_sfx("whoosh", 0.8)
+            audio.play_event(f"{self.char_id}/movement/dodge", x=self.x, bus="sfx", volume=0.85, priority=2)
         return True
 
     def trigger_special1(self, opponent: Fighter, projectiles: list[Projectile], vfx: VFXEngine, audio=None) -> bool:
@@ -314,7 +322,8 @@ class Fighter:
                     pr.hit_cooldown = 0.0
                     vfx.spawn_lightning(pr.x, pr.y, self.x, self.y - 54, width=3, life=0.14)
                     if audio:
-                        audio.play_sfx("lightning", 0.55)
+                        audio.play_event("thor/attacks/hammer_recall", x=pr.x, bus="sfx", volume=0.85, priority=3)
+                        audio.play_event("thor/lightning/zap", x=pr.x, bus="sfx", volume=0.5, priority=2)
             return True
         if self.special1_cd > 0 or self.state == "attack":
             return False
@@ -347,7 +356,14 @@ class Fighter:
             vfx.spawn_hit_sparks(bx, by, (238, 128, 255), count=14, speed=6.5)
             vfx.rings.append(RingEffect(bx, by, 42, 0.22, (217, 70, 239), flatten=0.9))
             if audio:
-                audio.play_sfx("energy_blast", 0.9)
+                stone_names = ("power", "space", "reality", "soul", "time", "mind")
+                stone = stone_names[self._stone_idx % 6]
+                self._stone_idx += 1
+                audio.play_layers([
+                    (f"thanos/infinity_stones/{stone}", 0.65, 0.0, "sfx", 3),
+                    ("thanos/attacks/energy_blast", 0.92, 0.02, "sfx", 4),
+                    ("thanos/attacks/gauntlet_move", 0.55, 0.0, "sfx", 2),
+                ], x=bx)
         else:
             self.hammer_out = True
             bx = self.x + self.facing * 44
@@ -369,7 +385,10 @@ class Fighter:
             )
             vfx.spawn_hit_sparks(bx, by, (140, 240, 255), count=10, speed=6.0)
             if audio:
-                audio.play_sfx("whoosh", 0.95)
+                audio.play_layers([
+                    ("thor/attacks/hammer_throw", 0.95, 0.0, "sfx", 4),
+                    ("thor/lightning/zap", 0.58, 0.06, "sfx", 2),
+                ], x=bx)
         self.gain_energy(6.0)
         return True
 
@@ -395,7 +414,10 @@ class Fighter:
             vfx.spawn_explosion(self.x, self.y - 52, (56, 189, 248), radius=58, rock_count=0)
             self.gain_energy(7.0)
             if audio:
-                audio.play_sfx("teleport", 0.9)
+                audio.play_layers([
+                    ("thanos/infinity_stones/space", 0.85, 0.0, "sfx", 4),
+                    ("thanos/movement/dodge", 0.9, 0.02, "sfx", 3),
+                ], x=self.x)
             return True
         else:
             if dist < 140:
@@ -412,8 +434,12 @@ class Fighter:
             battlefield.damage_props_in_radius(tx, FLOOR_Y - 30, 120, 45, vfx, audio)
             camera.add_shake(12.0, 0.25)
             if audio:
-                audio.play_sfx("thunder", 0.9)
-                audio.play_sfx("lightning", 0.8)
+                audio.play_layers([
+                    ("thor/lightning/zap", 0.9, 0.0, "sfx", 4),
+                    ("thor/lightning/thunder", 0.95, 0.03, "sfx", 4),
+                    ("explosions/ground_crack", 0.72, 0.04, "sfx", 3),
+                    ("impacts/debris", 0.55, 0.2, "sfx", 2),
+                ], x=tx)
             # Check hit on opponent
             if abs(opponent.x - tx) < 88 and opponent.invuln_timer <= 0:
                 self._deal_direct_hit(opponent, 96.0, (1 if opponent.x >= self.x else -1) * 7.5, -9.5, 0.48, (96, 224, 255), vfx, camera, audio, is_heavy=True)
@@ -431,6 +457,7 @@ class Fighter:
         self.state_timer = 2.05
         self.ultimate_phase = 0
         self.ultimate_triggered_hit = False
+        self._ultimate_silence_played = False
         self.invuln_timer = 2.2
         self.blocking = False
         self.glow_eyes = True
@@ -438,7 +465,13 @@ class Fighter:
         self.vy = 0.0
         if audio:
             audio.play_music("ultimate", fade_ms=250)
-            audio.play_sfx("energy_charge", 0.95)
+            if self.char_id == "thanos":
+                audio.play_event("thanos/ultimate/build", x=self.x, bus="sfx", volume=0.95, priority=5)
+                for idx, st in enumerate(("power", "space", "reality", "soul", "time", "mind")):
+                    audio.schedule_layer(0.08 + idx * 0.11, f"thanos/infinity_stones/{st}", x=self.x, bus="sfx", volume=0.55, priority=4)
+            else:
+                audio.play_event("thor/ultimate/build", x=self.x, bus="sfx", volume=0.95, priority=5)
+                audio.schedule_layer(0.18, "thor/lightning/charge", x=self.x, bus="sfx", volume=0.8, priority=4)
         if camera:
             camera.focus_point(self.x, self.y - 64, zoom=1.42, duration=1.1)
         if battlefield:
@@ -482,7 +515,7 @@ class Fighter:
                 camera.trigger_hitstop(0.08)
                 camera.add_shake(7.0, 0.16)
                 if audio:
-                    audio.play_sfx("perfect_block", 0.95)
+                    audio.play_event("impacts/block_perfect", x=target.x, bus="sfx", volume=0.98, priority=5)
                 return
             chip = raw_damage * 0.22
             target.hp = max(0.0, target.hp - chip)
@@ -491,7 +524,7 @@ class Fighter:
             vfx.spawn_hit_sparks(target.x - target.facing * 24, target.y - 62, color, count=8, speed=4.5)
             vfx.spawn_callout("BLOCKED", target.x, target.y - 128, (186, 212, 255), scale=0.82)
             if audio:
-                audio.play_sfx("shield_block", 0.85)
+                audio.play_event("impacts/block_normal", x=target.x, bus="sfx", volume=0.85, priority=3)
             return
 
         # Combo scaling prevents infinite exploits
@@ -524,8 +557,12 @@ class Fighter:
         if not is_ultimate:
             if self.gain_energy(10.0 if is_heavy else 6.5):
                 vfx.spawn_callout("ULTIMATE READY!", self.x, self.y - 150, (255, 226, 86), scale=1.08)
+                if audio:
+                    audio.play_event("interface/ult_ready", x=self.x, bus="sfx", volume=0.85, priority=4)
             if target.gain_energy(5.5):
                 vfx.spawn_callout("ULTIMATE READY!", target.x, target.y - 150, (255, 226, 86), scale=1.08)
+                if audio:
+                    audio.play_event("interface/ult_ready", x=target.x, bus="sfx", volume=0.85, priority=4)
 
         # Callouts
         if is_ultimate:
@@ -536,6 +573,21 @@ class Fighter:
             vfx.spawn_callout("COUNTER!", target.x, target.y - 135, (255, 168, 64), scale=1.0)
         if self.combo_count in (2, 3, 5, 10) or (self.combo_count > 5 and self.combo_count % 5 == 0):
             vfx.spawn_callout(f"COMBO x{self.combo_count}!", self.x + self.facing * 35, self.y - 165, (255, 240, 125), scale=1.05)
+
+        # Frame-synced character-specific layered hit audio!
+        if audio:
+            hit_x = (self.x + target.x) * 0.5
+            audio.play_hit_stack(
+                attacker_char=self.char_id,
+                defender_char=target.char_id,
+                x=hit_x,
+                is_heavy=is_heavy,
+                is_crit=crit,
+                is_counter=counter,
+                is_ultimate=is_ultimate,
+                is_ko=(target.hp <= 0),
+                uses_lightning=(self.char_id == "thor" and is_heavy),
+            )
 
         # Knockdown on fatal, heavy launcher, or combo cap (prevents infinites!)
         if target.hp <= 0:
@@ -551,8 +603,6 @@ class Fighter:
             camera.trigger_slowmo(0.85, 0.25)
             camera.add_shake(20.0, 0.45)
             camera.focus_point(target.x, target.y - 52, zoom=1.45, duration=1.8)
-            if audio:
-                audio.play_sfx("ko_impact", 1.0)
         elif is_ultimate or target.received_combo_hits >= 6 or (is_heavy and abs(kb_y) > 7.5):
             target.state = "knockdown"
             target.state_timer = 0.72
@@ -699,12 +749,24 @@ class Fighter:
         elif light_pressed:
             self.start_attack("light", audio)
 
-        # Attack frame execution & hit detection
+        # Attack frame execution & hit detection (swing synced to active frame start!)
         if self.state == "attack" and self.active_move is not None:
             m = self.active_move
             self.move_timer += dt
             self.vx *= 0.86 if self.on_ground else 0.96
             self._apply_physics(step, vfx, audio)
+
+            # Fire swing whoosh precisely when strike begins moving (not during windup!)
+            if self.move_timer >= m.windup and not self._attack_swing_played and m.reach > 0:
+                self._attack_swing_played = True
+                if audio:
+                    if m.is_air:
+                        audio.play_event("thor/attacks/aerial_whoosh" if self.char_id == "thor" else "impacts/miss_whoosh", x=self.x, bus="sfx", volume=0.78, priority=2)
+                    elif self.char_id == "thor":
+                        audio.play_event("thor/attacks/hammer_swing", x=self.x, bus="sfx", volume=0.82 if m.is_heavy else 0.65, priority=2)
+                    else:
+                        audio.play_event("impacts/miss_whoosh", x=self.x, bus="sfx", volume=0.72, priority=2)
+
             hb = self.current_attack_hitbox()
             if hb is not None and not self.move_hit_applied:
                 # Damage destructible props too!
@@ -727,8 +789,8 @@ class Fighter:
                     if m.is_heavy:
                         vfx.spawn_crack(opponent.x, FLOOR_Y, span=95, color=m.color)
                         battlefield.jolt_rocks(9.0)
-                    if audio:
-                        audio.play_sfx(m.sfx, 0.95)
+                        if audio and m.name in ("GROUND SMASH", "THUNDER SLAM"):
+                            audio.play_event("thanos/attacks/ground_smash" if self.char_id == "thanos" else "thor/ultimate/slam", x=opponent.x, bus="sfx", volume=0.75, priority=4)
             total = m.windup + m.active + m.recovery
             if self.move_timer >= total:
                 self.state = "idle" if self.on_ground else "fall"
@@ -764,12 +826,19 @@ class Fighter:
             self.scale_y = 1.24
             vfx.spawn_dust(self.x, self.y, 7, spread=3.2)
             if audio:
-                audio.play_sfx("whoosh", 0.5)
+                audio.play_event(f"{self.char_id}/movement/jump", x=self.x, bus="sfx", volume=0.65, priority=1)
 
         if crouch_held and not self.on_ground:
             self.vy += 1.0 * step
 
         self._apply_physics(step, vfx, audio)
+
+        # Low-HP heavy breathing cue (voice bus, cooldown-gated)
+        if self.hp > 0 and (self.hp / self.max_hp) < 0.28 and audio:
+            self._breath_timer -= dt
+            if self._breath_timer <= 0:
+                self._breath_timer = random.uniform(2.6, 3.8)
+                audio.play_event(f"{self.char_id}/reactions/heavy_breath", x=self.x, bus="voice", volume=0.52, priority=1, cooldown=1.5)
 
         # Animation state & breathing/tilt polish
         if not self.blocking:
@@ -782,8 +851,9 @@ class Fighter:
                 if int(self.walk_time) % 2 == 0 and not self.footstep_flag:
                     self.footstep_flag = True
                     vfx.spawn_dust(self.x - self.facing * 14, self.y, 2, spread=1.4)
-                    if audio:
-                        audio.play_sfx("footstep", 0.28)
+                    if audio and self.on_ground:
+                        spd_vol = min(0.55, 0.25 + (abs(self.vx) / max(1.0, self.run_speed)) * 0.28)
+                        audio.play_event(f"{self.char_id}/movement/footstep", x=self.x, bus="sfx", volume=spd_vol, priority=0, cooldown=0.18)
                 elif int(self.walk_time) % 2 == 1:
                     self.footstep_flag = False
                 self.tilt += (-self.facing * 6.0 - self.tilt) * min(1.0, dt * 12.0)
@@ -806,6 +876,11 @@ class Fighter:
             # Levitate slightly & surround with all 6 Infinity Stones
             self.y = FLOOR_Y - math.sin(min(1.0, prog * 1.4) * math.pi) * 56.0
             battlefield.set_mood((22, 6, 38), 185.0, storm=0.2)
+            # Brief dramatic silence RIGHT before the finger snap!
+            if 0.43 <= prog < 0.56 and not self._ultimate_silence_played:
+                self._ultimate_silence_played = True
+                if audio:
+                    audio.duck(0.0, 0.36)
             if prog < 0.56:
                 if random.random() < 0.65:
                     ang = random.uniform(0, 6.28)
@@ -825,8 +900,12 @@ class Fighter:
             elif not self.ultimate_triggered_hit:
                 self.ultimate_triggered_hit = True
                 if audio:
-                    audio.play_sfx("snap", 1.0)
-                    audio.play_sfx("explosion", 0.95)
+                    audio.play_layers([
+                        ("thanos/ultimate/snap", 1.0, 0.0, "sfx", 5),
+                        ("thanos/ultimate/aftermath", 1.0, 0.06, "sfx", 5),
+                        ("impacts/bass_sub", 1.0, 0.05, "sfx", 5),
+                        ("explosions/exp_big", 0.92, 0.08, "sfx", 5),
+                    ], x=self.x)
                 vfx.flash((255, 240, 255), 225.0)
                 vfx.spawn_callout("INFINITY SNAP!", self.x, self.y - 165, (238, 128, 255), scale=1.45)
                 for col in INFINITY_COLORS:
@@ -843,16 +922,27 @@ class Fighter:
             battlefield.set_mood((8, 24, 56), 170.0, storm=1.0)
             if prog < 0.52:
                 self.y = FLOOR_Y - prog * 280.0
+                if 0.40 <= prog < 0.52 and not self._ultimate_silence_played:
+                    self._ultimate_silence_played = True
+                    if audio:
+                        audio.duck(0.05, 0.28)
                 if random.random() < 0.55:
                     vfx.spawn_lightning(self.x + random.uniform(-160, 160), 0, self.x + random.uniform(-30, 30), self.y - 55, color=(108, 232, 255), width=5, life=0.14)
+                    if audio:
+                        audio.play_event("thor/lightning/zap", x=self.x, bus="sfx", volume=0.45, priority=2, cooldown=0.18)
             elif not self.ultimate_triggered_hit:
                 self.ultimate_triggered_hit = True
                 # Dive slam onto opponent's position!
                 self.x = max(STAGE_LEFT, min(STAGE_RIGHT, opponent.x - self.facing * 45))
                 self.y = FLOOR_Y
                 if audio:
-                    audio.play_sfx("thunder", 1.0)
-                    audio.play_sfx("ground_slam", 1.0)
+                    audio.play_layers([
+                        ("thor/ultimate/slam", 1.0, 0.0, "sfx", 5),
+                        ("thor/lightning/thunder", 1.0, 0.02, "sfx", 5),
+                        ("impacts/bass_sub", 1.0, 0.0, "sfx", 5),
+                        ("explosions/ground_crack", 0.85, 0.06, "sfx", 4),
+                        ("impacts/debris", 0.72, 0.22, "sfx", 3),
+                    ], x=opponent.x)
                 vfx.flash((205, 248, 255), 220.0)
                 vfx.spawn_callout("GOD OF THUNDER!", self.x, self.y - 165, (112, 236, 255), scale=1.45)
                 for i in range(6):
@@ -888,8 +978,8 @@ class Fighter:
                     self.scale_x = 1.24
                     self.scale_y = 0.78
                     vfx.spawn_dust(self.x, FLOOR_Y, 8, spread=4.0)
-                    if audio and impact > 9.0:
-                        audio.play_sfx("ground_slam", 0.45)
+                    if audio:
+                        audio.play_event(f"{self.char_id}/movement/land", x=self.x, bus="sfx", volume=min(0.85, impact / 14.0), priority=2, cooldown=0.15)
 
     def _compute_ai(self, dt: float, opponent: Fighter, projectiles: list[Projectile]) -> dict[str, bool | int]:
         """Smart, fun, aggressive-yet-fair AI for solo/demo battles."""

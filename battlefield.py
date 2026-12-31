@@ -40,7 +40,10 @@ class DestructibleProp:
             vfx.spawn_explosion(self.x, FLOOR_Y - self.h * 0.4, col, radius=68, rock_count=10)
             vfx.spawn_crack(self.x, FLOOR_Y, span=75, color=col)
             if audio:
-                audio.play_sfx("explosion", 0.55)
+                audio.play_layers([
+                    ("explosions/exp_small", 0.75, 0.0, "sfx", 3),
+                    ("impacts/debris", 0.7, 0.14, "sfx", 2),
+                ], x=self.x)
             return True
         return False
 
@@ -120,7 +123,7 @@ class Battlefield:
             if abs(pr.centerx - x) < radius + pr.width * 0.5 and abs(pr.centery - y) < radius + pr.height * 0.5:
                 prop.hit(damage, vfx, audio)
 
-    def update(self, dt: float, elapsed: float, vfx: VFXEngine, quality: float = 1.0) -> None:
+    def update(self, dt: float, elapsed: float, vfx: VFXEngine, quality: float = 1.0, audio=None) -> None:
         for rock in self.rocks:
             rock[4] = max(0.0, rock[4] - dt * 14.0)
         for p in self.props:
@@ -136,13 +139,15 @@ class Battlefield:
             c[0] += c[4] * (1.0 + self.storm_intensity * 1.8) * dt
             if c[0] - c[2] > self.width + 60:
                 c[0] = -c[2] - 40
-        # Ambient distant storm lightning during heavy storm or idle atmosphere
+        # Ambient distant storm lightning synced with distant spatial thunder!
         self.distant_bolt_timer -= dt * (1.0 + self.storm_intensity * 4.5)
         if self.distant_bolt_timer <= 0 and quality >= 0.7:
             self.distant_bolt_timer = self.rng.uniform(2.8, 6.2) if self.storm_intensity < 0.3 else self.rng.uniform(0.35, 1.1)
             lx = self.rng.uniform(120, self.width - 120)
             col = (120, 224, 255) if self.storm_intensity > 0.2 else (196, 130, 255)
             vfx.spawn_lightning(lx, 0, lx + self.rng.uniform(-60, 60), self.rng.uniform(220, 380), color=col, width=3, life=0.14, jitter=22.0)
+            if audio is not None and self.storm_intensity > 0.25:
+                audio.play_event("thor/lightning/thunder", x=lx, bus="ambience", volume=0.32 + self.storm_intensity * 0.28, priority=1, cooldown=1.4)
 
         # Gentle return of environmental mood
         self.lighting_alpha = max(0.0, self.lighting_alpha - dt * 65.0)
