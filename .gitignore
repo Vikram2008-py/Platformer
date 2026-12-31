@@ -1,5 +1,6 @@
 __pycache__/
 *.py[cod]
+save_progression.json
 build/web-cache/
 build/version.txt
 .vscode/

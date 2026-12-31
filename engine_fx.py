@@ -326,8 +326,9 @@ class VFXEngine:
         width: int = 5,
         life: float = 0.22,
         jitter: float = 28.0,
+        core_color: tuple[int, int, int] = (242, 252, 255),
     ) -> None:
-        self.bolts.append(LightningBolt(x1, y1, x2, y2, color=color, width=width, life=life, jitter=jitter, rng=self.rng))
+        self.bolts.append(LightningBolt(x1, y1, x2, y2, color=color, core_color=core_color, width=width, life=life, jitter=jitter, rng=self.rng))
 
     def spawn_fireworks(self, x: float, y: float, palette: list[tuple[int, int, int]] | None = None) -> None:
         colors = palette or INFINITY_COLORS

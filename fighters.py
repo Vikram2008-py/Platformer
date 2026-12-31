@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import pygame
 from engine_fx import INFINITY_COLORS, Particle, RingEffect, VFXEngine
+from progression import DEFAULT_EQUIPPED, get_cosmetic, get_rank, get_title, has_ability, level_stat_bonus
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "platformer"
 STAGE_LEFT = 72.0
@@ -123,29 +124,70 @@ def get_move_table(char_id: str) -> dict[str, AttackSpec]:
 class Fighter:
     """Complete fighting-game character controller for Thanos and Thor."""
 
-    def __init__(self, player_id: int, char_id: str, x: float, facing: int, is_ai: bool = False) -> None:
+    def __init__(
+        self,
+        player_id: int,
+        char_id: str,
+        x: float,
+        facing: int,
+        is_ai: bool = False,
+        level: int = 1,
+        unlock_all: bool = False,
+        equipped: dict[str, str] | None = None,
+    ) -> None:
         self.player_id = player_id
         self.char_id = char_id
         self.display_name = "THANOS" if char_id == "thanos" else "THOR"
-        self.accent_color = (206, 82, 255) if char_id == "thanos" else (96, 224, 255)
         self.is_ai = is_ai
+        self.level = 30 if unlock_all else max(1, min(30, int(level)))
+        self.unlock_all = unlock_all
+        self.rank = get_rank(self.level)
+        self.title = get_title(char_id, self.level)
+        self.equipped: dict[str, str] = dict(DEFAULT_EQUIPPED.get(char_id, {}))
+        if equipped:
+            self.equipped.update(equipped)
+        fx_cat = "lightning" if char_id == "thor" else "cosmic"
+        fx_item = get_cosmetic(char_id, self.equipped.get(fx_cat, ""))
+        self.fx_primary: tuple[int, int, int] = fx_item.primary if fx_item else ((96, 224, 255) if char_id == "thor" else (206, 82, 255))
+        self.fx_secondary: tuple[int, int, int] = fx_item.secondary if fx_item else ((242, 252, 255) if char_id == "thor" else (255, 224, 140))
+        self.accent_color = self.fx_primary
         self.sprites = FighterSprites(char_id)
         self.moves = get_move_table(char_id)
 
-        # Stats tuned for balanced cinematic battles
-        self.max_hp = 1200.0 if char_id == "thanos" else 1100.0
-        self.run_speed = 6.2 if char_id == "thanos" else 7.4
+        # Fair competitive base stats + optional progression scaling
+        base_hp = 1200.0 if char_id == "thanos" else 1100.0
+        hp_bonus, dmg_mult, energy_mult = level_stat_bonus(self.level)
+        self.max_hp = base_hp + hp_bonus
+        self.dmg_mult = dmg_mult
+        self.energy_mult = energy_mult
+        self.base_run_speed = 6.2 if char_id == "thanos" else 7.4
+        self.run_speed = self.base_run_speed
         self.jump_vel = -13.6 if char_id == "thanos" else -14.8
         self.gravity = 0.62
 
-        # Match stats
+        # Match stats (feed real XP, achievement & challenge tracking!)
         self.total_damage_dealt = 0.0
+        self.damage_taken = 0.0
         self.total_hits_landed = 0
         self.highest_combo = 0
+        self.perfect_blocks_count = 0
+        self.critical_hits_count = 0
+        self.ultimates_used_count = 0
+        self.lightning_attacks_count = 0
+        self.gauntlet_attacks_count = 0
+        self.combos_over_5_count = 0
+        self.combo_over_5_awarded = False
+        self.used_non_hammer = False
+        self.used_infinity_ability = False
         self.combo_count = 0
         self.combo_timer = 0.0
+        self.level_up_glow = 0.0
+        self.victory_time = 0.0
 
         self.reset(x, facing)
+
+    def unlocked(self, key_id: str) -> bool:
+        return self.unlock_all or has_ability(self.char_id, self.level, key_id)
 
     def reset(self, x: float, facing: int) -> None:
         self.x = x
@@ -201,10 +243,22 @@ class Fighter:
 
         # Stats reset per match
         self.total_damage_dealt = 0.0
+        self.damage_taken = 0.0
         self.total_hits_landed = 0
         self.highest_combo = 0
+        self.perfect_blocks_count = 0
+        self.critical_hits_count = 0
+        self.ultimates_used_count = 0
+        self.lightning_attacks_count = 0
+        self.gauntlet_attacks_count = 0
+        self.combos_over_5_count = 0
+        self.combo_over_5_awarded = False
+        self.used_non_hammer = False
+        self.used_infinity_ability = False
         self.combo_count = 0
         self.combo_timer = 0.0
+        self.level_up_glow = 0.0
+        self.victory_time = 0.0
 
         # AI timers
         self._ai_timer = 0.0
@@ -225,9 +279,20 @@ class Fighter:
         cy = self.y - 58
         return pygame.Rect(int(cx - m.reach * 0.5), int(cy - m.height * 0.5), int(m.reach), int(m.height))
 
+    def apply_equipped(self, equipped: dict[str, str]) -> None:
+        """Hot-swap equipped cosmetics (e.g. live inside Customize preview)."""
+        self.equipped.update(equipped)
+        fx_cat = "lightning" if self.char_id == "thor" else "cosmic"
+        fx_item = get_cosmetic(self.char_id, self.equipped.get(fx_cat, ""))
+        if fx_item is not None:
+            self.fx_primary = fx_item.primary
+            self.fx_secondary = fx_item.secondary
+            self.accent_color = self.fx_primary
+
     def gain_energy(self, amount: float) -> bool:
         was_ready = self.energy >= self.max_energy and self.ult_cooldown <= 0
-        self.energy = min(self.max_energy, self.energy + amount)
+        surge = 1.12 if (self.hp < self.max_hp * 0.5 and self.unlocked("god_mode" if self.char_id == "thor" else "infinity_mode")) else 1.0
+        self.energy = min(self.max_energy, self.energy + amount * self.energy_mult * surge)
         return (not was_ready) and self.energy >= self.max_energy and self.ult_cooldown <= 0
 
     def can_act(self) -> bool:
@@ -291,7 +356,7 @@ class Fighter:
             audio.play_event("thor/lightning/charge", x=self.x, bus="sfx", volume=0.45, priority=2)
         return True
 
-    def start_dodge(self, direction: int, vfx: VFXEngine, audio=None) -> bool:
+    def start_dodge(self, direction: int, vfx: VFXEngine, opponent: Fighter | None = None, camera=None, audio=None) -> bool:
         if not self.can_act() or self.dodge_cd > 0:
             return False
         self.state = "dodge"
@@ -300,12 +365,22 @@ class Fighter:
         self.invuln_timer = 0.22
         self.blocking = False
         d = direction if direction != 0 else self.facing
+        old_x = self.x
         self.vx = d * 15.0
         self.vy = min(self.vy, 0.0)
         self.scale_x = 1.28
         self.scale_y = 0.76
-        vfx.spawn_dust(self.x, self.y, 7, spread=3.5, color=self.accent_color)
+        vfx.spawn_dust(self.x, self.y, 7, spread=3.5, color=self.fx_primary)
         vfx.spawn_afterimage(self.sprites.ghost_tint_r if d == 1 else self.sprites.ghost_tint_l, (round(self.x), round(self.y)), life=0.22)
+        if self.char_id == "thor" and self.unlocked("lightning_dash"):
+            # Lv 10 Lightning Dash leaves a crackling damaging trail!
+            self.lightning_attacks_count += 1
+            trail_end = old_x + d * 120
+            vfx.spawn_lightning(old_x, self.y - 52, trail_end, self.y - 52, color=self.fx_primary, core_color=self.fx_secondary, width=6, life=0.26, jitter=18)
+            if opponent is not None and camera is not None and opponent.invuln_timer <= 0:
+                lo, hi = min(old_x, trail_end), max(old_x, trail_end)
+                if lo - 28 <= opponent.x <= hi + 28 and abs(opponent.y - self.y) < 92:
+                    self._deal_direct_hit(opponent, 28.0, d * 4.5, -2.5, 0.22, self.fx_primary, vfx, camera, audio, is_heavy=False)
         if audio:
             audio.play_event(f"{self.char_id}/movement/dodge", x=self.x, bus="sfx", volume=0.85, priority=2)
         return True
@@ -327,6 +402,13 @@ class Fighter:
             return True
         if self.special1_cd > 0 or self.state == "attack":
             return False
+        # Real Lv 5 RPG unlock gate (unlocked automatically in Practice Mode!)
+        if self.char_id == "thor" and not self.unlocked("hammer_throw"):
+            vfx.spawn_callout("HAMMER THROW: LV 5", self.x, self.y - 135, (140, 220, 255), scale=0.85)
+            return False
+        if self.char_id == "thanos" and not self.unlocked("purple_blast"):
+            vfx.spawn_callout("ENERGY BLAST: LV 5", self.x, self.y - 135, (226, 130, 255), scale=0.85)
+            return False
 
         self.special1_cd = 1.35 if self.char_id == "thanos" else 1.15
         self.state = "attack"
@@ -336,6 +418,8 @@ class Fighter:
         self.vx *= 0.25
 
         if self.char_id == "thanos":
+            self.gauntlet_attacks_count += 1
+            self.used_infinity_ability = True
             bx = self.x + self.facing * 52
             by = self.y - 62
             projectiles.append(
@@ -348,13 +432,13 @@ class Fighter:
                     vy=0.0,
                     radius=22.0,
                     damage=88.0,
-                    color=(206, 72, 255),
+                    color=self.fx_primary,
                     life=1.8,
                     max_life=1.8,
                 )
             )
-            vfx.spawn_hit_sparks(bx, by, (238, 128, 255), count=14, speed=6.5)
-            vfx.rings.append(RingEffect(bx, by, 42, 0.22, (217, 70, 239), flatten=0.9))
+            vfx.spawn_hit_sparks(bx, by, self.fx_secondary, count=14, speed=6.5)
+            vfx.rings.append(RingEffect(bx, by, 42, 0.22, self.fx_primary, flatten=0.9))
             if audio:
                 stone_names = ("power", "space", "reality", "soul", "time", "mind")
                 stone = stone_names[self._stone_idx % 6]
@@ -378,12 +462,12 @@ class Fighter:
                     vy=0.0,
                     radius=26.0,
                     damage=80.0,
-                    color=(96, 224, 255),
+                    color=self.fx_primary,
                     life=2.4,
                     max_life=2.4,
                 )
             )
-            vfx.spawn_hit_sparks(bx, by, (140, 240, 255), count=10, speed=6.0)
+            vfx.spawn_hit_sparks(bx, by, self.fx_secondary, count=10, speed=6.0)
             if audio:
                 audio.play_layers([
                     ("thor/attacks/hammer_throw", 0.95, 0.0, "sfx", 4),
@@ -402,9 +486,14 @@ class Fighter:
         if self.char_id == "thanos":
             if dist < 135:
                 return self.start_attack("grapple", audio)
+            if not self.unlocked("teleport"):
+                vfx.spawn_callout("TELEPORT: LV 10", self.x, self.y - 135, (226, 130, 255), scale=0.85)
+                return False
             # Space Stone Teleport behind opponent!
+            self.used_infinity_ability = True
+            self.gauntlet_attacks_count += 1
             self.special2_cd = 2.1
-            vfx.spawn_explosion(self.x, self.y - 52, (168, 62, 248), radius=64, rock_count=0)
+            vfx.spawn_explosion(self.x, self.y - 52, self.fx_primary, radius=64, rock_count=0)
             vfx.spawn_afterimage(self.sprites.ghost_tint_r if self.facing == 1 else self.sprites.ghost_tint_l, (round(self.x), round(self.y)), life=0.28)
             side = -1 if opponent.x > 640 else 1
             self.x = max(STAGE_LEFT, min(STAGE_RIGHT, opponent.x + side * 112))
@@ -422,13 +511,18 @@ class Fighter:
         else:
             if dist < 140:
                 return self.start_attack("spin", audio)
+            if not self.unlocked("storm_explosion"):
+                vfx.spawn_callout("STORM STRIKE: LV 15", self.x, self.y - 135, (140, 220, 255), scale=0.85)
+                return False
             # Call lightning straight down from the heavens onto the opponent!
+            self.lightning_attacks_count += 1
+            self.used_non_hammer = True
             self.special2_cd = 2.2
             tx = opponent.x
-            vfx.spawn_lightning(tx + random.uniform(-20, 20), 0, tx, FLOOR_Y, color=(96, 224, 255), width=10, life=0.35, jitter=34)
-            vfx.spawn_lightning(tx + random.uniform(-40, 40), 0, tx + 18, FLOOR_Y, color=(190, 248, 255), width=5, life=0.28, jitter=42)
-            vfx.spawn_explosion(tx, FLOOR_Y - 12, (96, 224, 255), radius=96, rock_count=7)
-            vfx.spawn_crack(tx, FLOOR_Y, span=100, color=(96, 224, 255))
+            vfx.spawn_lightning(tx + random.uniform(-20, 20), 0, tx, FLOOR_Y, color=self.fx_primary, core_color=self.fx_secondary, width=10, life=0.35, jitter=34)
+            vfx.spawn_lightning(tx + random.uniform(-40, 40), 0, tx + 18, FLOOR_Y, color=self.fx_secondary, core_color=(255, 255, 255), width=5, life=0.28, jitter=42)
+            vfx.spawn_explosion(tx, FLOOR_Y - 12, self.fx_primary, radius=96, rock_count=7)
+            vfx.spawn_crack(tx, FLOOR_Y, span=100, color=self.fx_primary)
             battlefield.set_mood((22, 48, 92), 110.0, storm=0.75)
             battlefield.jolt_rocks(12.0)
             battlefield.damage_props_in_radius(tx, FLOOR_Y - 30, 120, 45, vfx, audio)
@@ -441,8 +535,8 @@ class Fighter:
                     ("impacts/debris", 0.55, 0.2, "sfx", 2),
                 ], x=tx)
             # Check hit on opponent
-            if abs(opponent.x - tx) < 88 and opponent.invuln_timer <= 0:
-                self._deal_direct_hit(opponent, 96.0, (1 if opponent.x >= self.x else -1) * 7.5, -9.5, 0.48, (96, 224, 255), vfx, camera, audio, is_heavy=True)
+            if abs(opponent.x - tx) < 104 and opponent.invuln_timer <= 0:
+                self._deal_direct_hit(opponent, 92.0, (1 if opponent.x >= self.x else -1) * 7.5, -9.5, 0.48, self.fx_primary, vfx, camera, audio, is_heavy=True)
             self.gain_energy(8.0)
             return True
 
@@ -458,6 +552,13 @@ class Fighter:
         self.ultimate_phase = 0
         self.ultimate_triggered_hit = False
         self._ultimate_silence_played = False
+        self.ultimates_used_count += 1
+        if self.char_id == "thor":
+            self.lightning_attacks_count += 1
+            self.used_non_hammer = True
+        else:
+            self.gauntlet_attacks_count += 1
+            self.used_infinity_ability = True
         self.invuln_timer = 2.2
         self.blocking = False
         self.glow_eyes = True
@@ -505,6 +606,7 @@ class Fighter:
             elapsed_block = target.block_start_time
             is_perfect = elapsed_block <= 0.18
             if is_perfect:
+                target.perfect_blocks_count += 1
                 vfx.spawn_callout("PERFECT BLOCK!", target.x, target.y - 135, (255, 232, 92), scale=1.12)
                 vfx.spawn_hit_sparks((self.x + target.x) * 0.5, target.y - 62, (255, 238, 120), count=18, speed=9.0)
                 vfx.flash((255, 238, 140), 95.0)
@@ -517,26 +619,38 @@ class Fighter:
                 if audio:
                     audio.play_event("impacts/block_perfect", x=target.x, bus="sfx", volume=0.98, priority=5)
                 return
-            chip = raw_damage * 0.22
+            chip_ratio = 0.10 if (target.char_id == "thanos" and target.unlocked("energy_shield")) else 0.22
+            chip = raw_damage * chip_ratio
             target.hp = max(0.0, target.hp - chip)
+            target.damage_taken += chip
             target.vx = (1 if target.x >= self.x else -1) * abs(kb_x) * 0.35
             target.gain_energy(5.0)
             vfx.spawn_hit_sparks(target.x - target.facing * 24, target.y - 62, color, count=8, speed=4.5)
-            vfx.spawn_callout("BLOCKED", target.x, target.y - 128, (186, 212, 255), scale=0.82)
+            vfx.spawn_callout("SHIELD ABSORB" if (target.char_id == "thanos" and target.unlocked("energy_shield")) else "BLOCKED", target.x, target.y - 128, (186, 212, 255), scale=0.82)
             if audio:
                 audio.play_event("impacts/block_normal", x=target.x, bus="sfx", volume=0.85, priority=3)
             return
 
-        # Combo scaling prevents infinite exploits
+        # Combo scaling prevents infinite exploits + balanced fair progression tuning
         target.received_combo_hits += 1
         target.received_combo_timer = 1.1
         scale = max(0.45, 1.0 - max(0, target.received_combo_hits - 2) * 0.11)
-        crit = (not is_ultimate) and (random.random() < (0.18 if target.state == "attack" else 0.11))
+        crit_bonus = 0.04 if self.unlocked("infinity_domination" if self.char_id == "thanos" else "supreme_thunder") else 0.0
+        crit = (not is_ultimate) and (random.random() < ((0.18 if target.state == "attack" else 0.11) + crit_bonus))
+        if crit:
+            self.critical_hits_count += 1
         counter = target.state == "attack" and not is_ultimate
-        mult = scale * (1.42 if crit else 1.0) * (1.18 if counter else 1.0)
+        ult_bonus = 1.0
+        if is_ultimate:
+            if self.unlocked("infinity_domination" if self.char_id == "thanos" else "supreme_thunder"):
+                ult_bonus = 1.15
+            elif self.unlocked("enhanced_ult"):
+                ult_bonus = 1.08
+        mult = scale * self.dmg_mult * ult_bonus * (1.42 if crit else 1.0) * (1.18 if counter else 1.0)
         final_dmg = round(raw_damage * mult, 1)
 
         target.hp = max(0.0, target.hp - final_dmg)
+        target.damage_taken += final_dmg
         target.damage_flash = 0.28
         target.hit_glow = 0.22
         target.blocking = False
@@ -552,6 +666,9 @@ class Fighter:
         self.combo_timer = 1.65
         if self.combo_count > self.highest_combo:
             self.highest_combo = self.combo_count
+        if self.combo_count >= 6 and not self.combo_over_5_awarded:
+            self.combo_over_5_awarded = True
+            self.combos_over_5_count += 1
 
         # Energy gain (both attacker and defender gain a little so comebacks happen!)
         if not is_ultimate:
@@ -649,10 +766,28 @@ class Fighter:
             self.combo_timer -= dt
             if self.combo_timer <= 0:
                 self.combo_count = 0
+                self.combo_over_5_awarded = False
         if self.received_combo_timer > 0:
             self.received_combo_timer -= dt
             if self.received_combo_timer <= 0:
                 self.received_combo_hits = 0
+
+        # Lv 20 Mode passive speed surge when below 50% HP
+        empowered_mode = (self.hp < self.max_hp * 0.5) and self.unlocked("god_mode" if self.char_id == "thor" else "infinity_mode")
+        self.run_speed = self.base_run_speed * (1.08 if empowered_mode else 1.0)
+        if empowered_mode and self.state not in ("defeat", "victory") and random.random() < 0.22:
+            vfx.particles.append(
+                Particle(
+                    self.x + random.uniform(-34, 34),
+                    self.y - random.uniform(12, 92),
+                    random.uniform(-1.0, 1.0),
+                    random.uniform(-2.6, -0.8),
+                    3.2,
+                    0.35,
+                    self.fx_primary,
+                    additive=True,
+                )
+            )
 
         # Auto-face opponent when neutral
         if self.state in ("idle", "walk", "block") and self.state != "defeat":
@@ -663,13 +798,20 @@ class Fighter:
             self._update_ultimate(dt, elapsed, opponent, battlefield, vfx, camera, audio)
             return
 
-        # Victory / defeat poses
+        # Victory / defeat poses (honors equipped Victory Pose cosmetic!)
         if self.state == "victory":
             self.vx *= 0.85
-            self._apply_physics(step, vfx, audio)
-            self.glow_eyes = self.char_id == "thor"
+            self.victory_time += dt
+            pose = self.equipped.get("victory_pose", "")
+            if pose in ("thor_pose_levitate", "thanos_pose_throne"):
+                target_y = FLOOR_Y - 52.0 + math.sin(self.victory_time * 3.0) * 10.0
+                self.y += (target_y - self.y) * min(1.0, dt * 6.0)
+                self.on_ground = True
+            else:
+                self._apply_physics(step, vfx, audio)
+            self.glow_eyes = True
             self.scale_x += (1.03 - self.scale_x) * min(1.0, dt * 8.0)
-            self.scale_y += (1.04 - self.scale_y) * min(1.0, dt * 8.0)
+            self.scale_y += (1.05 - self.scale_y) * min(1.0, dt * 8.0)
             return
         if self.state == "defeat":
             self._apply_physics(step, vfx, audio)
@@ -739,7 +881,7 @@ class Fighter:
         if ult_pressed and self.start_ultimate(audio, battlefield, camera):
             return
         if dodge_pressed:
-            self.start_dodge(move_dir, vfx, audio)
+            self.start_dodge(move_dir, vfx, opponent=opponent, camera=camera, audio=audio)
         elif sp1_pressed:
             self.trigger_special1(opponent, projectiles, vfx, audio)
         elif sp2_pressed:
@@ -771,26 +913,54 @@ class Fighter:
             if hb is not None and not self.move_hit_applied:
                 # Damage destructible props too!
                 battlefield.damage_props_in_radius(hb.centerx, hb.centery, m.reach * 0.45, m.damage * 0.65, vfx, audio)
+                hit_col = self.fx_primary if m.name in ("ASGARD SPIN", "THUNDER SLAM", "WHIRLWIND HAMMER", "GROUND SMASH", "INFINITY UPPER", "TITAN THROW") else m.color
                 if hb.colliderect(opponent.hurtbox):
                     self.move_hit_applied = True
                     kb_dir = 1 if opponent.x >= self.x else -1
+                    bonus_dmg = 0.0
+                    # Track character mastery attacks for God of Thunder / Infinity Master achievements
+                    if self.char_id == "thanos":
+                        self.gauntlet_attacks_count += 1
+                        if m.name == "TITAN THROW":
+                            self.used_infinity_ability = True
+                    elif m.name in ("ASGARD SPIN", "THUNDER SLAM", "WHIRLWIND HAMMER"):
+                        self.lightning_attacks_count += 1
+                    # Lv 3: Lightning Punch / Gauntlet Strike on combo finisher
+                    if m.name in ("ASGARD SPIN", "INFINITY UPPER") and self.unlocked("lightning_punch" if self.char_id == "thor" else "gauntlet_strike"):
+                        bonus_dmg = m.damage * 0.12
+                        if self.char_id == "thor":
+                            self.lightning_attacks_count += 1
+                            vfx.spawn_lightning(self.x, self.y - 62, opponent.x, opponent.y - 62, color=self.fx_primary, core_color=self.fx_secondary, width=4, life=0.14)
+                        else:
+                            vfx.rings.append(RingEffect(opponent.x, opponent.y - 58, 72, 0.24, self.fx_primary, flatten=0.85, width=4))
                     self._deal_direct_hit(
                         opponent,
-                        m.damage,
+                        m.damage + bonus_dmg,
                         kb_dir * m.knockback_x,
                         m.knockback_y,
                         m.hitstun,
-                        m.color,
+                        hit_col,
                         vfx,
                         camera,
                         audio,
                         is_heavy=m.is_heavy,
                     )
                     if m.is_heavy:
-                        vfx.spawn_crack(opponent.x, FLOOR_Y, span=95, color=m.color)
+                        vfx.spawn_crack(opponent.x, FLOOR_Y, span=95, color=hit_col)
                         battlefield.jolt_rocks(9.0)
                         if audio and m.name in ("GROUND SMASH", "THUNDER SLAM"):
                             audio.play_event("thanos/attacks/ground_smash" if self.char_id == "thanos" else "thor/ultimate/slam", x=opponent.x, bus="sfx", volume=0.75, priority=4)
+                # Lv 8: Thunder Shockwave / Ground Smash ACTUAL AoE splash wave even at outer range!
+                if m.name in ("GROUND SMASH", "THUNDER SLAM") and self.unlocked("thunder_shockwave" if self.char_id == "thor" else "ground_smash"):
+                    wave_x = self.x + self.facing * 68
+                    if not self.move_hit_applied and abs(opponent.x - wave_x) < 175 and abs(opponent.y - FLOOR_Y) < 95 and opponent.invuln_timer <= 0:
+                        self.move_hit_applied = True
+                        kb_dir = 1 if opponent.x >= self.x else -1
+                        vfx.rings.append(RingEffect(wave_x, FLOOR_Y - 12, 185, 0.34, self.fx_primary, flatten=0.35, width=6))
+                        vfx.spawn_callout("SHOCKWAVE!", wave_x, FLOOR_Y - 120, self.fx_secondary, scale=0.88)
+                        self._deal_direct_hit(opponent, 48.0, kb_dir * 7.2, -6.5, 0.34, self.fx_primary, vfx, camera, audio, is_heavy=False)
+                    elif self.move_hit_applied and self.move_timer <= m.windup + 0.04:
+                        vfx.rings.append(RingEffect(opponent.x, FLOOR_Y - 12, 165, 0.34, self.fx_primary, flatten=0.35, width=6))
             total = m.windup + m.active + m.recovery
             if self.move_timer >= total:
                 self.state = "idle" if self.on_ground else "fall"
@@ -907,15 +1077,21 @@ class Fighter:
                         ("explosions/exp_big", 0.92, 0.08, "sfx", 5),
                     ], x=self.x)
                 vfx.flash((255, 240, 255), 225.0)
-                vfx.spawn_callout("INFINITY SNAP!", self.x, self.y - 165, (238, 128, 255), scale=1.45)
+                has_enh = self.unlocked("enhanced_ult")
+                has_dom = self.unlocked("infinity_domination")
+                ult_lbl = "INFINITY DOMINATION!" if has_dom else "INFINITY SNAP!"
+                vfx.spawn_callout(ult_lbl, self.x, self.y - 165, self.fx_secondary, scale=1.45)
+                extra_rings = 2 if has_dom else (1 if has_enh else 0)
                 for col in INFINITY_COLORS:
-                    vfx.rings.append(RingEffect(self.x, self.y - 60, 420 + random.randint(0, 180), 0.72, col, flatten=0.92, width=7))
-                vfx.spawn_explosion(opponent.x, opponent.y - 54, (217, 70, 239), radius=190, rock_count=16)
-                vfx.spawn_crack(self.x, FLOOR_Y, span=260, color=(217, 70, 239))
-                vfx.spawn_crack(opponent.x, FLOOR_Y, span=180, color=(253, 224, 71))
+                    vfx.rings.append(RingEffect(self.x, self.y - 60, (480 if has_enh else 420) + random.randint(0, 180), 0.72, col, flatten=0.92, width=7))
+                for k in range(extra_rings):
+                    vfx.rings.append(RingEffect(opponent.x, FLOOR_Y - 24, 340 + k * 140, 0.65 + k * 0.14, self.fx_primary if k % 2 == 0 else self.fx_secondary, flatten=0.45, width=8))
+                vfx.spawn_explosion(opponent.x, opponent.y - 54, self.fx_primary, radius=215 if has_enh else 190, rock_count=18 if has_enh else 16)
+                vfx.spawn_crack(self.x, FLOOR_Y, span=260, color=self.fx_primary)
+                vfx.spawn_crack(opponent.x, FLOOR_Y, span=220 if has_dom else 180, color=(253, 224, 71))
                 battlefield.jolt_rocks(20.0)
                 battlefield.damage_props_in_radius(640, FLOOR_Y, 640, 120, vfx, audio)
-                self._deal_direct_hit(opponent, 280.0, (1 if opponent.x >= self.x else -1) * 16.0, -11.5, 0.9, (217, 70, 239), vfx, camera, audio, is_heavy=True, is_ultimate=True)
+                self._deal_direct_hit(opponent, 280.0, (1 if opponent.x >= self.x else -1) * 16.0, -11.5, 1.05 if has_dom else 0.9, self.fx_primary, vfx, camera, audio, is_heavy=True, is_ultimate=True)
                 camera.focus_point((self.x + opponent.x) * 0.5, FLOOR_Y - 70, zoom=1.22, duration=0.8)
         else:
             # THOR: GOD OF THUNDER
@@ -927,7 +1103,7 @@ class Fighter:
                     if audio:
                         audio.duck(0.05, 0.28)
                 if random.random() < 0.55:
-                    vfx.spawn_lightning(self.x + random.uniform(-160, 160), 0, self.x + random.uniform(-30, 30), self.y - 55, color=(108, 232, 255), width=5, life=0.14)
+                    vfx.spawn_lightning(self.x + random.uniform(-160, 160), 0, self.x + random.uniform(-30, 30), self.y - 55, color=self.fx_primary, core_color=self.fx_secondary, width=5, life=0.14)
                     if audio:
                         audio.play_event("thor/lightning/zap", x=self.x, bus="sfx", volume=0.45, priority=2, cooldown=0.18)
             elif not self.ultimate_triggered_hit:
@@ -935,6 +1111,8 @@ class Fighter:
                 # Dive slam onto opponent's position!
                 self.x = max(STAGE_LEFT, min(STAGE_RIGHT, opponent.x - self.facing * 45))
                 self.y = FLOOR_Y
+                has_enh = self.unlocked("enhanced_ult")
+                has_sup = self.unlocked("supreme_thunder")
                 if audio:
                     audio.play_layers([
                         ("thor/ultimate/slam", 1.0, 0.0, "sfx", 5),
@@ -944,15 +1122,19 @@ class Fighter:
                         ("impacts/debris", 0.72, 0.22, "sfx", 3),
                     ], x=opponent.x)
                 vfx.flash((205, 248, 255), 220.0)
-                vfx.spawn_callout("GOD OF THUNDER!", self.x, self.y - 165, (112, 236, 255), scale=1.45)
-                for i in range(6):
-                    lx = opponent.x + (i - 2.5) * 65
-                    vfx.spawn_lightning(lx, 0, lx, FLOOR_Y, color=(96, 224, 255), width=14 if i in (2, 3) else 7, life=0.45, jitter=38)
-                vfx.spawn_explosion(opponent.x, FLOOR_Y - 10, (96, 224, 255), radius=210, rock_count=18)
-                vfx.spawn_crack(opponent.x, FLOOR_Y, span=260, color=(96, 224, 255))
+                vfx.spawn_callout("SUPREME THUNDER!" if has_sup else "GOD OF THUNDER!", self.x, self.y - 165, self.fx_secondary, scale=1.45)
+                bolt_count = 10 if has_sup else (8 if has_enh else 6)
+                for i in range(bolt_count):
+                    lx = opponent.x + (i - (bolt_count - 1) * 0.5) * 58
+                    vfx.spawn_lightning(lx, 0, lx, FLOOR_Y, color=self.fx_primary, core_color=self.fx_secondary, width=14 if abs(i - (bolt_count - 1) * 0.5) < 1.2 else 7, life=0.45, jitter=38)
+                if has_sup:
+                    vfx.rings.append(RingEffect(opponent.x, FLOOR_Y - 14, 340, 0.58, self.fx_primary, flatten=0.36, width=9))
+                    vfx.rings.append(RingEffect(opponent.x, FLOOR_Y - 14, 480, 0.74, self.fx_secondary, flatten=0.34, width=6))
+                vfx.spawn_explosion(opponent.x, FLOOR_Y - 10, self.fx_primary, radius=240 if has_enh else 210, rock_count=20 if has_enh else 18)
+                vfx.spawn_crack(opponent.x, FLOOR_Y, span=280 if has_sup else 260, color=self.fx_primary)
                 battlefield.jolt_rocks(22.0)
                 battlefield.damage_props_in_radius(opponent.x, FLOOR_Y, 340, 140, vfx, audio)
-                self._deal_direct_hit(opponent, 275.0, (1 if opponent.x >= self.x else -1) * 14.5, -13.0, 0.9, (96, 224, 255), vfx, camera, audio, is_heavy=True, is_ultimate=True)
+                self._deal_direct_hit(opponent, 275.0, (1 if opponent.x >= self.x else -1) * 14.5, -13.0, 1.05 if has_sup else 0.9, self.fx_primary, vfx, camera, audio, is_heavy=True, is_ultimate=True)
                 camera.focus_point(opponent.x, FLOOR_Y - 60, zoom=1.28, duration=0.8)
 
         if self.state_timer <= 0:
@@ -1036,6 +1218,95 @@ class Fighter:
             ctrl["dodge"] = True
         return ctrl
 
+    def _draw_cape_layer(self, surface: pygame.Surface, elapsed: float, cx: float, bottom_y: float) -> None:
+        if self.char_id != "thor":
+            return
+        cape_id = self.equipped.get("cape", "thor_cape_crimson")
+        c_item = get_cosmetic("thor", cape_id)
+        col = c_item.primary if c_item else (196, 36, 48)
+        trim = c_item.secondary if c_item else (128, 18, 28)
+        sway = math.sin(elapsed * 4.5 + self.player_id) * 12.0 - self.vx * 3.8
+        back = -self.facing
+        sh_x = cx + back * 14
+        sh_y = bottom_y - 84
+        if cape_id == "thor_cape_royal":
+            # Split twin-tailed sapphire & gold trimmed mantle
+            p1 = [(sh_x, sh_y), (sh_x + back * 44 + sway, bottom_y - 12), (sh_x + back * 24 + sway * 0.7, bottom_y - 36), (sh_x + back * 8, bottom_y - 4)]
+            pygame.draw.polygon(surface, col, p1)
+            pygame.draw.polygon(surface, trim, p1, width=2)
+        elif cape_id == "thor_cape_storm":
+            # Tattered tempest cloak with crackling edges
+            pts = [(sh_x, sh_y), (sh_x + back * 54 + sway * 1.2, bottom_y - 26), (sh_x + back * 38 + sway, bottom_y - 8), (sh_x + back * 22 + sway * 0.8, bottom_y - 20), (sh_x + back * 12 + sway * 0.5, bottom_y - 4)]
+            pygame.draw.polygon(surface, col, pts)
+            pygame.draw.lines(surface, trim, False, pts[1:], 2)
+        elif cape_id == "thor_cape_allfather":
+            # Long imperial cloak with gold rune stripe
+            pts = [(sh_x, sh_y - 4), (sh_x + back * 62 + sway * 1.15, bottom_y - 2), (sh_x + back * 18 + sway * 0.4, bottom_y - 2), (sh_x, sh_y + 18)]
+            pygame.draw.polygon(surface, col, pts)
+            pygame.draw.polygon(surface, trim, pts, width=2)
+            pygame.draw.line(surface, trim, (sh_x + back * 22, sh_y + 18), (sh_x + back * 40 + sway * 0.85, bottom_y - 10), 2)
+        else:
+            # Classic flowing crimson war cloak
+            pts = [(sh_x, sh_y), (sh_x + back * 46 + sway, bottom_y - 8), (sh_x + back * 14 + sway * 0.4, bottom_y - 10)]
+            pygame.draw.polygon(surface, col, pts)
+            pygame.draw.polygon(surface, trim, pts, width=1)
+
+    def _draw_armor_rig_layer(self, surface: pygame.Surface, elapsed: float, cx: float, bottom_y: float) -> None:
+        armor_id = self.equipped.get("armor", "")
+        if not armor_id or armor_id.endswith("_classic"):
+            return
+        a_item = get_cosmetic(self.char_id, armor_id)
+        if a_item is None:
+            return
+        col, glow = a_item.primary, a_item.secondary
+        sh_y = bottom_y - 82
+        # Layered shoulder pauldrons & crest sigils
+        for side in (-1, 1):
+            px = cx + side * 28
+            if "rune" in armor_id or "eternal" in armor_id:
+                # Floating crown/halo rig plates
+                bob = math.sin(elapsed * 4.2 + side) * 3.0
+                pts = [(px - 10, sh_y + bob), (px, sh_y - 14 + bob), (px + 10, sh_y + bob), (px + side * 6, sh_y + 8 + bob)]
+                pygame.draw.polygon(surface, col, pts)
+                pygame.draw.polygon(surface, glow, pts, width=2)
+            else:
+                pts = [(px - 12, sh_y + 4), (px, sh_y - 8), (px + 12, sh_y + 4), (px, sh_y + 10)]
+                pygame.draw.polygon(surface, col, pts)
+                pygame.draw.polygon(surface, glow, pts, width=2)
+        # Crown / collar arc for high-tier rigs
+        if "gold" in armor_id or "rune" in armor_id or "sanctuary" in armor_id or "eternal" in armor_id:
+            halo_r = 26
+            pygame.draw.arc(surface, glow, (round(cx - halo_r), round(bottom_y - 126), halo_r * 2, 22), 0.15, math.pi - 0.15, 3)
+
+    def _draw_stone_fx(self, surface: pygame.Surface, elapsed: float, cx: float, cy: float, force: bool = False) -> None:
+        if self.char_id != "thanos":
+            return
+        mode = self.equipped.get("stones", "thanos_stones_orbit")
+        empowered = (self.hp < self.max_hp * 0.5 and self.unlocked("infinity_mode"))
+        if not (force or self.state in ("ultimate", "victory") or self.level_up_glow > 0 or empowered or mode in ("thanos_stones_constellation", "thanos_stones_master")):
+            return
+        pts: list[tuple[float, float]] = []
+        speed = 5.5 if (self.state == "ultimate" or self.level_up_glow > 0) else 2.6
+        for i, sc in enumerate(INFINITY_COLORS):
+            ang = elapsed * speed + i * (6.283 / 6.0)
+            if mode == "thanos_stones_helix":
+                sx = cx + math.sin(ang) * 76
+                sy = cy + math.sin(ang * 2.0) * 32
+            elif mode == "thanos_stones_master":
+                sx = cx + math.cos(ang) * 58
+                sy = cy - 48 + math.sin(ang) * 18
+            else:
+                sx = cx + math.cos(ang) * 74
+                sy = cy + math.sin(ang) * 40
+            pts.append((sx, sy))
+        if mode == "thanos_stones_constellation" and len(pts) == 6:
+            for i in range(6):
+                pygame.draw.line(surface, (*INFINITY_COLORS[i],), (round(pts[i][0]), round(pts[i][1])), (round(pts[(i + 1) % 6][0]), round(pts[(i + 1) % 6][1])), 2)
+        rad = 9 if (self.state == "ultimate" or self.level_up_glow > 0) else 5
+        for i, (sx, sy) in enumerate(pts):
+            pygame.draw.circle(surface, INFINITY_COLORS[i], (round(sx), round(sy)), rad)
+            pygame.draw.circle(surface, (255, 255, 240), (round(sx), round(sy)), max(2, rad // 2))
+
     def draw(self, surface: pygame.Surface, elapsed: float, ox: int = 0, oy: int = 0) -> None:
         # Contact shadow on floor
         height_above = max(0.0, FLOOR_Y - self.y)
@@ -1046,21 +1317,22 @@ class Fighter:
         pygame.draw.ellipse(sh_s, (10, 6, 20, int(185 * sh_scale)), (0, 0, sw, sh))
         surface.blit(sh_s, sh_s.get_rect(center=(round(self.x + ox), round(FLOOR_Y + 4 + oy))))
 
-        # Ultimate aura glow & orbiting Infinity Stones
-        if self.state == "ultimate":
-            aura = pygame.Surface((260, 260), pygame.SRCALPHA)
-            pulse = 0.78 + 0.22 * math.sin(elapsed * 22.0)
-            col = (210, 72, 255) if self.char_id == "thanos" else (96, 228, 255)
-            pygame.draw.circle(aura, (*col, int(90 * pulse)), (130, 130), int(115 * pulse))
-            pygame.draw.circle(aura, (*col, int(150 * pulse)), (130, 130), int(78 * pulse))
+        # Signature glowing energy aura for Ultimate, Lv20 Mode, Victory, or Level-Up Cinematic!
+        empowered = (self.hp < self.max_hp * 0.5) and self.unlocked("god_mode" if self.char_id == "thor" else "infinity_mode")
+        if self.state == "ultimate" or self.level_up_glow > 0 or empowered:
+            strength = max(1.0 if self.state == "ultimate" else 0.0, self.level_up_glow, 0.52 if empowered else 0.0)
+            sz = int(230 + 60 * strength)
+            aura = pygame.Surface((sz, sz), pygame.SRCALPHA)
+            pulse = 0.78 + 0.22 * math.sin(elapsed * 20.0)
+            r0 = int(sz * 0.44 * pulse)
+            r1 = int(sz * 0.30 * pulse)
+            pygame.draw.circle(aura, (*self.fx_primary, min(170, int(92 * strength * pulse))), (sz // 2, sz // 2), r0)
+            pygame.draw.circle(aura, (*self.fx_secondary, min(200, int(125 * strength * pulse))), (sz // 2, sz // 2), r1)
             surface.blit(aura, aura.get_rect(center=(round(self.x + ox), round(self.y - 60 + oy))))
-            if self.char_id == "thanos":
-                for i, sc in enumerate(INFINITY_COLORS):
-                    ang = elapsed * 6.5 + i * (6.283 / 6.0)
-                    sx = self.x + math.cos(ang) * 76 + ox
-                    sy = self.y - 62 + math.sin(ang) * 44 + oy
-                    pygame.draw.circle(surface, sc, (round(sx), round(sy)), 9)
-                    pygame.draw.circle(surface, (255, 255, 240), (round(sx), round(sy)), 4)
+
+        # Flowing layered cape behind Thor!
+        if self.state != "defeat":
+            self._draw_cape_layer(surface, elapsed, self.x + ox, self.y + oy)
 
         # Pick active sprite frame
         if not self.on_ground:
@@ -1090,38 +1362,67 @@ class Fighter:
         rect = posed.get_rect(midbottom=(round(self.x + ox), round(self.y - bounce + oy)))
         surface.blit(posed, rect)
 
-        # Thor's Mjölnir in hand when not thrown!
+        # Layered armor rig overlay (pauldrons / crest / halo)
+        if self.state != "defeat":
+            self._draw_armor_rig_layer(surface, elapsed, self.x + ox, self.y - bounce + oy)
+
+        # Orbiting Infinity Stone FX (Thanos)
+        self._draw_stone_fx(surface, elapsed, self.x + ox, self.y - 62 - bounce + oy)
+
+        # Thor's Mjölnir in hand when not thrown (with cosmetic overlays!)
         if self.char_id == "thor" and self.sprites.mjolnir is not None and not self.hammer_out and self.state != "defeat":
             hx = self.x + self.facing * 44 + ox
             hy = self.y - 60 - bounce + oy
             swing = 0.0
+            pose = self.equipped.get("victory_pose", "")
             if self.state == "attack":
                 swing = -75.0 * self.facing * math.sin(min(1.0, self.move_timer / 0.2) * math.pi)
-            elif self.state == "ultimate":
-                hy -= 34
-                swing = 20 * math.sin(elapsed * 24)
+            elif self.state == "ultimate" or (self.state == "victory" and pose in ("thor_pose_raise", "thor_pose_levitate")):
+                hy -= 42
+                hx = self.x + self.facing * 24 + ox
+                swing = 14 * math.sin(elapsed * 20)
+                if self.state == "victory" and pose == "thor_pose_raise":
+                    for off in (-18, 18):
+                        pygame.draw.line(surface, self.fx_primary, (round(hx + off), round(hy - 180)), (round(hx), round(hy)), 3)
             m_rot = pygame.transform.rotate(self.sprites.mjolnir, swing)
             surface.blit(m_rot, m_rot.get_rect(center=(round(hx), round(hy))))
+            h_id = self.equipped.get("hammer", "thor_hammer_mjolnir")
+            if h_id == "thor_hammer_rune":
+                pygame.draw.circle(surface, self.fx_primary, (round(hx), round(hy)), 18, width=2)
+            elif h_id == "thor_hammer_stormbreaker":
+                blade = [(round(hx + self.facing * 8), round(hy - 20)), (round(hx + self.facing * 24), round(hy)), (round(hx + self.facing * 8), round(hy + 20))]
+                pygame.draw.polygon(surface, self.fx_primary, blade, width=3)
+            elif h_id == "thor_hammer_hammer_master":
+                for ci, sc in enumerate(INFINITY_COLORS[:3]):
+                    pygame.draw.circle(surface, sc, (round(hx), round(hy)), 18 + ci * 5, width=2)
             # Crackling electricity around Thor when powered up
-            if self.glow_eyes or self.state == "ultimate":
-                for _ in range(2):
-                    ex = hx + random.uniform(-22, 22)
-                    ey = hy + random.uniform(-22, 22)
-                    pygame.draw.line(surface, (140, 240, 255), (round(hx), round(hy)), (round(ex), round(ey)), 2)
+            if self.glow_eyes or self.state == "ultimate" or self.level_up_glow > 0:
+                for _ in range(3 if self.level_up_glow > 0 else 2):
+                    ex = hx + random.uniform(-28, 28)
+                    ey = hy + random.uniform(-28, 28)
+                    pygame.draw.line(surface, self.fx_primary, (round(hx), round(hy)), (round(ex), round(ey)), 2)
 
-        # Thanos Gauntlet glow & punch swing arc
-        if self.char_id == "thanos" and self.state in ("attack", "ultimate"):
-            gx = self.x + self.facing * 46 + ox
-            gy = self.y - 58 - bounce + oy
-            glow = pygame.Surface((68, 68), pygame.SRCALPHA)
-            pygame.draw.circle(glow, (217, 70, 239, 130), (34, 34), 28)
-            pygame.draw.circle(glow, (255, 235, 130, 175), (34, 34), 12)
-            surface.blit(glow, (round(gx - 34), round(gy - 34)))
+        # Thanos Gauntlet glow & cosmetic overlay!
+        g_pose = self.equipped.get("victory_pose", "")
+        if self.char_id == "thanos" and (self.state in ("attack", "ultimate") or (self.state == "victory" and g_pose in ("thanos_pose_snap", "thanos_pose_throne")) or self.level_up_glow > 0):
+            gx = self.x + self.facing * (28 if (self.state == "victory" and g_pose == "thanos_pose_snap") else 46) + ox
+            gy = self.y - (94 if (self.state == "victory" and g_pose == "thanos_pose_snap") else 58) - bounce + oy
+            g_item = get_cosmetic("thanos", self.equipped.get("gauntlet", "thanos_gauntlet_gold"))
+            g_col = g_item.primary if g_item else (236, 186, 64)
+            g_sec = g_item.secondary if g_item else self.fx_primary
+            glow = pygame.Surface((74, 74), pygame.SRCALPHA)
+            pygame.draw.circle(glow, (*g_sec, 130), (37, 37), 30)
+            pygame.draw.circle(glow, (*g_col, 190), (37, 37), 14)
+            surface.blit(glow, (round(gx - 37), round(gy - 37)))
+            if g_item and g_item.cosmetic_id == "thanos_gauntlet_nano":
+                pygame.draw.polygon(surface, self.fx_primary, [(round(gx - 14), round(gy)), (round(gx), round(gy - 14)), (round(gx + 14), round(gy)), (round(gx), round(gy + 14))], width=2)
+            elif g_item and g_item.cosmetic_id == "thanos_gauntlet_eternal":
+                pygame.draw.circle(surface, (255, 248, 190), (round(gx), round(gy)), 22, width=2)
 
-        # Glowing eyes indicator when Ultimate Ready or active!
+        # Glowing eyes indicator when Ultimate Ready, Victory, Level-Up, or active!
         if self.glow_eyes and self.state != "defeat":
             ey = self.y - 84 - bounce + oy
-            col = (255, 240, 110) if self.char_id == "thanos" else (150, 248, 255)
+            col = self.fx_secondary if self.char_id == "thanos" else (196, 252, 255)
             for ex_off in (self.facing * 6, self.facing * 20):
                 pygame.draw.circle(surface, col, (round(self.x + ex_off + ox), round(ey)), 4)
 
@@ -1131,17 +1432,21 @@ class Fighter:
             asurf = pygame.Surface((arc_r * 2 + 12, arc_r * 2 + 12), pygame.SRCALPHA)
             start_a = -0.9 if self.facing == 1 else math.pi - 0.9
             end_a = 0.9 if self.facing == 1 else math.pi + 0.9
-            pygame.draw.arc(asurf, (*self.active_move.color, 210), (6, 6, arc_r * 2, arc_r * 2), start_a, end_a, 8)
+            pygame.draw.arc(asurf, (*self.fx_primary, 210), (6, 6, arc_r * 2, arc_r * 2), start_a, end_a, 8)
             pygame.draw.arc(asurf, (255, 252, 240, 235), (10, 10, arc_r * 2 - 8, arc_r * 2 - 8), start_a, end_a, 3)
             surface.blit(asurf, asurf.get_rect(center=(round(self.x + self.facing * 28 + ox), round(self.y - 60 + oy))))
 
-        # Defensive Energy Shield / Storm Guard dome
+        # Defensive Energy Shield / Storm Guard dome (Lv 15 Thanos reinforced dome!)
         if self.blocking:
-            sh = pygame.Surface((132, 136), pygame.SRCALPHA)
-            col = (196, 86, 255) if self.char_id == "thanos" else (96, 224, 255)
-            pygame.draw.ellipse(sh, (*col, 72), (8, 8, 116, 120))
-            pygame.draw.ellipse(sh, (*col, 225), (8, 8, 116, 120), width=4)
-            pygame.draw.ellipse(sh, (255, 255, 255, 190), (20, 20, 92, 96), width=1)
+            sh = pygame.Surface((136, 140), pygame.SRCALPHA)
+            col = self.fx_primary
+            reinforced = self.char_id == "thanos" and self.unlocked("energy_shield")
+            pygame.draw.ellipse(sh, (*col, 96 if reinforced else 72), (8, 8, 120, 124))
+            pygame.draw.ellipse(sh, (*col, 240 if reinforced else 225), (8, 8, 120, 124), width=6 if reinforced else 4)
+            pygame.draw.ellipse(sh, (255, 255, 255, 210 if reinforced else 190), (22, 22, 92, 96), width=2 if reinforced else 1)
+            if reinforced:
+                hex_pts = [(68 + math.cos(a) * 44, 70 + math.sin(a) * 44) for a in [i * 1.0472 + elapsed for i in range(6)]]
+                pygame.draw.polygon(sh, (*self.fx_secondary, 185), hex_pts, width=2)
             surface.blit(sh, sh.get_rect(center=(round(self.x + ox), round(self.y - 56 + oy))))
 
         # Player tag chevron above head

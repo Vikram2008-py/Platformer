@@ -11,6 +11,7 @@ import asyncio
 import math
 import random
 import sys
+import uuid
 from pathlib import Path
 import pygame
 
@@ -19,9 +20,10 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "platformer"
 from battlefield import Battlefield, FLOOR_Y
 from engine_audio import AudioEngine
 from engine_camera import CinematicCamera
-from engine_fx import INFINITY_COLORS, VFXEngine
+from engine_fx import INFINITY_COLORS, Particle, RingEffect, VFXEngine
 from fighters import Fighter, Projectile, STAGE_LEFT, STAGE_RIGHT
 from platformer_mode import run_platformer_mode
+from progression import MatchRewardReport, ProgressionManager
 from ui_screens import Button, UIManager
 
 SCREEN_WIDTH = 1280
@@ -196,8 +198,28 @@ async def main() -> None:
             "practice": "PRACTICE MODE",
         }.get(active_mode_id, "LOCAL 2 PLAYER")
 
+    progression = ProgressionManager()
+
     # Buttons
     menu_buttons = ui.build_menu_buttons()
+    progression_back_btn = Button(pygame.Rect(SCREEN_WIDTH // 2 - 120, 640, 240, 48), "BACK TO MENU", (168, 139, 250), "back")
+    prog_char = "thor"
+    prog_tab = "profile"
+    prog_cat = "armor"
+    prog_reset_confirm = False
+    prog_hits: dict[str, pygame.Rect] = {}
+    preview_fighters: dict[str, Fighter] = {}
+
+    def get_preview_fighter(cid: str) -> Fighter:
+        pf = preview_fighters.get(cid)
+        if pf is None:
+            pf = Fighter(1, cid, 200.0, 1, is_ai=False, level=progression.get(cid).level, equipped=progression.get(cid).equipped)
+            pf.state = "victory"
+            pf.glow_eyes = True
+            preview_fighters[cid] = pf
+        pf.level = progression.get(cid).level
+        pf.apply_equipped(progression.get(cid).equipped)
+        return pf
     char_buttons = [
         Button(pygame.Rect(205, 520, 230, 44), "SWAP P1 FIGHTER", (96, 224, 255), "swap_p1"),
         Button(pygame.Rect(845, 520, 230, 44), "SWAP P2 FIGHTER", (217, 70, 239), "swap_p2"),
@@ -222,8 +244,9 @@ async def main() -> None:
         ])
     ]
     victory_buttons = [
-        Button(pygame.Rect(SCREEN_WIDTH // 2 - 260, 535, 240, 54), "REMATCH", (253, 224, 71), "rematch", primary=True),
-        Button(pygame.Rect(SCREEN_WIDTH // 2 + 20, 535, 240, 54), "MAIN MENU", (96, 224, 255), "menu"),
+        Button(pygame.Rect(SCREEN_WIDTH // 2 - 390, 574, 240, 52), "REMATCH", (253, 224, 71), "rematch", primary=True),
+        Button(pygame.Rect(SCREEN_WIDTH // 2 - 120, 574, 240, 52), "VIEW PROFILE", (217, 70, 239), "profile"),
+        Button(pygame.Rect(SCREEN_WIDTH // 2 + 150, 574, 240, 52), "MAIN MENU", (96, 224, 255), "menu"),
     ]
     pause_buttons = [
         Button(pygame.Rect(SCREEN_WIDTH // 2 - 150, 300, 300, 52), "RESUME", (110, 230, 170), "resume"),
@@ -232,13 +255,20 @@ async def main() -> None:
     ]
 
     # Fighters & live combat state
-    p1 = Fighter(1, p1_choice, 360.0, 1, is_ai=False)
-    p2 = Fighter(2, p2_choice, 920.0, -1, is_ai=p2_is_ai)
+    p1 = Fighter(1, p1_choice, 360.0, 1, is_ai=False, level=progression.get(p1_choice).level, equipped=progression.get(p1_choice).equipped)
+    p2 = Fighter(2, p2_choice, 920.0, -1, is_ai=p2_is_ai, level=progression.get(p2_choice).level, equipped=progression.get(p2_choice).equipped)
     projectiles: list[Projectile] = []
     round_timer = ROUND_DURATION
     match_duration = 0.0
+    current_match_id = uuid.uuid4().hex[:12]
+    match_awarded = False
     winner: Fighter | None = None
     paused = False
+    p1_report: MatchRewardReport | None = None
+    p2_report: MatchRewardReport | None = None
+    levelup_queue: list[MatchRewardReport] = []
+    levelup_timer = 0.0
+    levelup_particle_timer = 0.0
 
     # Cinematic state & smooth transition wipe
     state = "TITLE_REVEAL"  # TITLE_REVEAL -> MENU -> ... -> INTRO -> FIGHT -> VICTORY
@@ -271,12 +301,30 @@ async def main() -> None:
         camera.shake_enabled = settings["shake"] and (not settings["reduced_vfx"])
 
     def start_match(skip_intro: bool = False) -> None:
-        nonlocal p1, p2, round_timer, match_duration, winner, paused, state, intro_time, victory_timer, firework_timer
-        p1 = Fighter(1, p1_choice, 360.0, 1, is_ai=False)
-        p2 = Fighter(2, p2_choice, 920.0, -1, is_ai=p2_is_ai)
+        nonlocal p1, p2, round_timer, match_duration, current_match_id, match_awarded, winner, paused, state, intro_time, victory_timer, firework_timer
+        nonlocal p1_report, p2_report, levelup_timer, levelup_particle_timer
+        p1 = Fighter(
+            1, p1_choice, 360.0, 1, is_ai=False,
+            level=progression.get(p1_choice).level,
+            unlock_all=practice_mode,
+            equipped=progression.get(p1_choice).equipped,
+        )
+        p2 = Fighter(
+            2, p2_choice, 920.0, -1, is_ai=p2_is_ai,
+            level=progression.get(p2_choice).level,
+            unlock_all=practice_mode,
+            equipped=progression.get(p2_choice).equipped,
+        )
         if practice_mode:
             p1.energy = p1.max_energy
             p2.energy = p2.max_energy
+        p1_report = None
+        p2_report = None
+        current_match_id = uuid.uuid4().hex[:12]
+        match_awarded = False
+        levelup_queue.clear()
+        levelup_timer = 0.0
+        levelup_particle_timer = 0.0
         projectiles.clear()
         vfx.clear()
         battlefield.reset_props()
@@ -526,7 +574,7 @@ async def main() -> None:
                     if state == "FIGHT":
                         paused = not paused
                         audio.play_event("interface/ui_click", x=640.0, bus="sfx", volume=0.65, priority=3)
-                    elif state in ("CHAR_SELECT", "GAME_MODES", "CONTROLS", "SETTINGS"):
+                    elif state in ("CHAR_SELECT", "PROGRESSION", "GAME_MODES", "CONTROLS", "SETTINGS"):
                         transition_to("MENU")
                         audio.play_event("interface/ui_click", x=640.0, bus="sfx", volume=0.65, priority=3)
                     elif state == "INTRO":
@@ -591,6 +639,17 @@ async def main() -> None:
                         transition_to("INTRO", color=(18, 8, 36), callback=lambda: start_match(skip_intro=False))
                     elif b.action == "char_select":
                         transition_to("CHAR_SELECT", color=(14, 18, 42))
+                    elif b.action in ("progression", "prog_profile", "prog_abilities", "prog_achievements", "prog_customize"):
+                        tab_map = {
+                            "progression": "profile",
+                            "prog_profile": "profile",
+                            "prog_abilities": "abilities",
+                            "prog_achievements": "achievements",
+                            "prog_customize": "customize",
+                        }
+                        prog_tab = tab_map[b.action]
+                        prog_reset_confirm = False
+                        transition_to("PROGRESSION", color=(28, 18, 48))
                     elif b.action == "modes":
                         transition_to("GAME_MODES", color=(24, 10, 42))
                     elif b.action == "controls":
@@ -603,6 +662,7 @@ async def main() -> None:
             ui.draw_main_menu(
                 screen, battlefield.bg_img, thor_showcase, thanos_showcase, mjolnir_showcase,
                 menu_buttons, elapsed, mode_display_label(), mouse_pos=mouse_pos, reduced_vfx=settings["reduced_vfx"],
+                progression=progression,
             )
 
         # ---------------- STATE: CHAR_SELECT ----------------
@@ -631,8 +691,53 @@ async def main() -> None:
                         audio.play_event("interface/ui_click", x=100.0, bus="sfx", volume=0.7, priority=3)
                         transition_to("MENU")
             vfx.update(raw_dt, raw_dt * 60.0, FLOOR_Y)
-            ui.draw_char_select(screen, battlefield.space_img, p1_choice, p2_choice, p2_is_ai, portrait_thanos, portrait_thor, char_buttons, elapsed)
+            ui.draw_char_select(screen, battlefield.space_img, p1_choice, p2_choice, p2_is_ai, portrait_thanos, portrait_thor, char_buttons, elapsed, progression=progression)
             vfx.draw_screen_flash(screen)
+
+        # ---------------- STATE: PROGRESSION (Character Profile Hub) ----------------
+        elif state == "PROGRESSION":
+            if progression_back_btn.update_hover(mouse_pos, raw_dt):
+                audio.play_event("interface/ui_hover", x=640.0, bus="sfx", volume=0.45, priority=1)
+            if clicked_pos:
+                if progression_back_btn.rect.collidepoint(clicked_pos):
+                    prog_reset_confirm = False
+                    audio.play_event("interface/ui_click", x=640.0, bus="sfx", volume=0.75, priority=3)
+                    transition_to("MENU")
+                else:
+                    for key, rect in prog_hits.items():
+                        if rect.collidepoint(clicked_pos):
+                            audio.play_event("interface/ui_click", x=rect.centerx, bus="sfx", volume=0.7, priority=3)
+                            if key.startswith("char:"):
+                                prog_char = key.split(":", 1)[1]
+                                prog_cat = "armor"
+                                prog_reset_confirm = False
+                            elif key.startswith("tab:"):
+                                prog_tab = key.split(":", 1)[1]
+                                prog_reset_confirm = False
+                            elif key.startswith("cat:"):
+                                prog_cat = key.split(":", 1)[1]
+                            elif key.startswith("equip:"):
+                                cid = key.split(":", 1)[1]
+                                if progression.equip_cosmetic(prog_char, cid):
+                                    get_preview_fighter(prog_char).apply_equipped(progression.get(prog_char).equipped)
+                                    audio.play_event("thor/lightning/zap" if prog_char == "thor" else "thanos/infinity_stones/power", x=640.0, bus="sfx", volume=0.65, priority=3)
+                            elif key == "reset_ask":
+                                prog_reset_confirm = True
+                            elif key == "reset_confirm_no":
+                                prog_reset_confirm = False
+                            elif key == "reset_confirm_yes":
+                                progression.reset_progression(prog_char)
+                                preview_fighters.pop(prog_char, None)
+                                prog_reset_confirm = False
+                            break
+            pf_view = get_preview_fighter(prog_char) if prog_tab in ("profile", "customize") else None
+            if pf_view is not None:
+                pf_view.victory_time += raw_dt
+            prog_hits = ui.draw_progression_screen(
+                screen, battlefield.space_img, progression, portrait_thor, portrait_thanos,
+                progression_back_btn, elapsed, active_char=prog_char, active_tab=prog_tab,
+                active_cat=prog_cat, preview_fighter=pf_view, reset_confirm=prog_reset_confirm,
+            )
 
         # ---------------- STATE: GAME_MODES ----------------
         elif state == "GAME_MODES":
@@ -729,7 +834,8 @@ async def main() -> None:
                     battlefield.update(sim_dt, elapsed, vfx, vfx.quality, audio=audio)
                     vfx.update(sim_dt, step, FLOOR_Y)
 
-                    if (not practice_mode) and (p1.hp <= 0 or p2.hp <= 0 or round_timer <= 0):
+                    if (not practice_mode) and (not match_awarded) and (p1.hp <= 0 or p2.hp <= 0 or round_timer <= 0):
+                        match_awarded = True
                         if p1.hp > p2.hp:
                             winner = p1
                             p1.state = "victory"
@@ -742,7 +848,63 @@ async def main() -> None:
                             winner = None
                         state = "VICTORY"
                         victory_timer = 0.0
-                        if winner is not None:
+                        # Award balanced RPG XP, achievements, daily/weekly challenges & cosmetics EXACTLY ONCE!
+                        is_draw = winner is None
+                        p1_report = progression.award_match(
+                            p1.char_id, winner is p1, is_draw,
+                            p1.total_damage_dealt, p1.total_hits_landed, p1.highest_combo,
+                            p1.perfect_blocks_count, p1.critical_hits_count, p1.ultimates_used_count,
+                            p1.hp / p1.max_hp, p2.total_damage_dealt,
+                            player_id=1, match_id=current_match_id, match_duration=match_duration,
+                            damage_taken=p1.damage_taken,
+                            lightning_attacks=p1.lightning_attacks_count,
+                            gauntlet_attacks=p1.gauntlet_attacks_count,
+                            combos_over_5=p1.combos_over_5_count,
+                            only_hammer_used=(p1.char_id == "thor" and not p1.used_non_hammer),
+                            only_infinity_used=(p1.char_id == "thanos" and p1.used_infinity_ability),
+                        )
+                        p2_report = progression.award_match(
+                            p2.char_id, winner is p2, is_draw,
+                            p2.total_damage_dealt, p2.total_hits_landed, p2.highest_combo,
+                            p2.perfect_blocks_count, p2.critical_hits_count, p2.ultimates_used_count,
+                            p2.hp / p2.max_hp, p1.total_damage_dealt,
+                            player_id=2, match_id=current_match_id, match_duration=match_duration,
+                            damage_taken=p2.damage_taken,
+                            lightning_attacks=p2.lightning_attacks_count,
+                            gauntlet_attacks=p2.gauntlet_attacks_count,
+                            combos_over_5=p2.combos_over_5_count,
+                            only_hammer_used=(p2.char_id == "thor" and not p2.used_non_hammer),
+                            only_infinity_used=(p2.char_id == "thanos" and p2.used_infinity_ability),
+                        )
+                        levelup_queue.clear()
+                        for rep in (p1_report, p2_report):
+                            if rep.leveled_up:
+                                levelup_queue.append(rep)
+                        if levelup_queue:
+                            levelup_timer = 0.0
+                            levelup_particle_timer = 0.0
+                            state = "LEVEL_UP"
+                            lu = levelup_queue[0]
+                            lu_f = p1 if lu.player_id == 1 else p2
+                            lu_f.level_up_glow = 1.0
+                            lu_f.glow_eyes = True
+                            camera.focus_point(lu_f.x, lu_f.y - 68, zoom=1.48, duration=4.4)
+                            vfx.rings.append(RingEffect(lu_f.x, lu_f.y - 58, 280, 0.72, lu_f.fx_primary, flatten=0.85, width=8))
+                            if lu.char_id == "thor":
+                                audio.play_layers([
+                                    ("thor/lightning/thunder", 1.0, 0.0, "sfx", 5),
+                                    ("thor/lightning/zap", 0.9, 0.04, "sfx", 4),
+                                    ("interface/ult_ready", 1.0, 0.08, "sfx", 5),
+                                ], x=lu_f.x)
+                                vfx.flash((180, 245, 255), 195.0)
+                            else:
+                                audio.play_layers([
+                                    ("thanos/ultimate/aftermath", 0.95, 0.0, "sfx", 5),
+                                    ("thanos/infinity_stones/power", 0.85, 0.04, "sfx", 4),
+                                    ("interface/ult_ready", 1.0, 0.08, "sfx", 5),
+                                ], x=lu_f.x)
+                                vfx.flash((235, 165, 255), 195.0)
+                        elif winner is not None:
                             audio.play_music("victory", fade_ms=500)
                             audio.play_event("interface/ult_ready", x=winner.x, bus="sfx", volume=0.9, priority=5)
                             camera.focus_point(winner.x, winner.y - 68, zoom=1.36, duration=3.0)
@@ -784,6 +946,74 @@ async def main() -> None:
                             transition_to("MENU", callback=lambda: audio.play_music("intro"))
                     b.draw(screen, ui.f_med, elapsed=elapsed)
 
+        # ---------------- STATE: LEVEL_UP CINEMATIC ----------------
+        elif state == "LEVEL_UP":
+            levelup_timer += raw_dt
+            levelup_particle_timer -= raw_dt
+            camera.update(raw_dt)
+            battlefield.update(raw_dt, elapsed, vfx, vfx.quality, audio=audio)
+            vfx.update(raw_dt, raw_dt * 60.0, FLOOR_Y)
+            if levelup_queue:
+                lu_cur = levelup_queue[0]
+                lu_f = p1 if lu_cur.player_id == 1 else p2
+                lu_f.level_up_glow = max(0.0, 1.0 - max(0.0, levelup_timer - 4.4) * 1.4)
+                if levelup_particle_timer <= 0:
+                    levelup_particle_timer = 0.07
+                    for _ in range(3):
+                        ang = random.uniform(0, 6.283)
+                        spd = random.uniform(1.8, 5.2)
+                        col = lu_f.fx_primary if lu_cur.char_id == "thor" else random.choice(INFINITY_COLORS)
+                        vfx.particles.append(
+                            Particle(
+                                lu_f.x + math.cos(ang) * random.uniform(18, 58),
+                                lu_f.y - 58 + math.sin(ang) * random.uniform(18, 58),
+                                math.cos(ang) * spd,
+                                math.sin(ang) * spd - 1.5,
+                                random.uniform(3.5, 6.5),
+                                random.uniform(0.32, 0.58),
+                                col,
+                                additive=True,
+                            )
+                        )
+                    if lu_cur.char_id == "thor" and random.random() < 0.55:
+                        vfx.spawn_lightning(lu_f.x + random.uniform(-110, 110), 0, lu_f.x + random.uniform(-24, 24), lu_f.y - 45, color=lu_f.fx_primary, core_color=lu_f.fx_secondary, width=6, life=0.18)
+            world.fill((8, 6, 18))
+            battlefield.draw_background(world, elapsed, vfx.quality)
+            battlefield.draw_props(world, elapsed)
+            vfx.draw_under(world, 0, 0)
+            p1.draw(world, elapsed)
+            p2.draw(world, elapsed)
+            vfx.draw_over(world, 0, 0)
+            camera.compose(world, screen)
+            vfx.draw_screen_flash(screen)
+            if levelup_queue:
+                ui.draw_level_up_cinematic(screen, levelup_queue[0], elapsed, levelup_timer)
+            skip_lu = (levelup_timer >= 5.1) or (clicked_pos is not None and levelup_timer > 0.55) or (pygame.K_SPACE in just_down) or (pygame.K_RETURN in just_down)
+            if skip_lu:
+                if levelup_queue:
+                    done_lu = levelup_queue.pop(0)
+                    done_f = p1 if done_lu.player_id == 1 else p2
+                    done_f.level_up_glow = 0.0
+                levelup_timer = 0.0
+                levelup_particle_timer = 0.0
+                if levelup_queue:
+                    lu = levelup_queue[0]
+                    lu_f = p1 if lu.player_id == 1 else p2
+                    lu_f.level_up_glow = 1.0
+                    lu_f.glow_eyes = True
+                    camera.focus_point(lu_f.x, lu_f.y - 68, zoom=1.48, duration=4.4)
+                    vfx.rings.append(RingEffect(lu_f.x, lu_f.y - 58, 280, 0.72, lu_f.fx_primary, flatten=0.85, width=8))
+                    audio.play_event("interface/ult_ready", x=lu_f.x, bus="sfx", volume=0.95, priority=5)
+                else:
+                    state = "VICTORY"
+                    victory_timer = 0.0
+                    camera.cinematic_override = False
+                    if winner is not None:
+                        audio.play_music("victory", fade_ms=500)
+                        camera.focus_point(winner.x, winner.y - 68, zoom=1.28, duration=2.6)
+                    else:
+                        audio.play_music("defeat", fade_ms=500)
+
         # ---------------- STATE: VICTORY ----------------
         elif state == "VICTORY":
             victory_timer += raw_dt
@@ -815,9 +1045,18 @@ async def main() -> None:
                         audio.play_event("interface/ui_click", x=b.rect.centerx, bus="sfx", volume=0.8, priority=3)
                         if b.action == "rematch":
                             transition_to("FIGHT", color=(20, 10, 42), callback=lambda: start_match(skip_intro=True))
+                        elif b.action == "profile":
+                            prog_char = winner.char_id if winner is not None else p1.char_id
+                            prog_tab = "profile"
+                            prog_reset_confirm = False
+                            transition_to("PROGRESSION", color=(24, 14, 48), callback=lambda: audio.play_music("intro"))
                         elif b.action == "menu":
                             transition_to("MENU", callback=lambda: audio.play_music("intro"))
-                ui.draw_victory_screen(screen, winner, p1, p2, match_duration, victory_buttons, elapsed=elapsed)
+                ui.draw_victory_screen(
+                    screen, winner, p1, p2, match_duration, victory_buttons,
+                    elapsed=elapsed, p1_report=p1_report, p2_report=p2_report,
+                    anim_time=max(0.0, victory_timer - 0.9), progression=progression,
+                )
 
         # Smooth cinematic transition overlay between screens
         if pending_state is not None or trans_alpha > 0.5:
