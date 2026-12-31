@@ -60,9 +60,24 @@ def build_p2_controls(keys, just_down: set[int]) -> dict[str, bool | int]:
     }
 
 
+def set_display_mode(width: int, height: int, fullscreen: bool) -> tuple[pygame.Surface, bool]:
+    """Open display in fullscreen (scaled to 1280x720) with safe fallback for web/headless."""
+    if fullscreen:
+        scaled_flag = getattr(pygame, "SCALED", 0)
+        full_flag = getattr(pygame, "FULLSCREEN", 0)
+        for flags in (full_flag | scaled_flag, full_flag):
+            if flags == 0:
+                continue
+            try:
+                return pygame.display.set_mode((width, height), flags), True
+            except Exception:
+                pass
+    return pygame.display.set_mode((width, height)), False
+
+
 async def main() -> None:
     pygame.init()
-    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+    screen, actual_fullscreen = set_display_mode(SCREEN_WIDTH, SCREEN_HEIGHT, fullscreen=True)
     pygame.display.set_caption("THANOS VS THOR — Cosmic Battle")
     world = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
     clock = pygame.time.Clock()
@@ -82,12 +97,12 @@ async def main() -> None:
         "shake": True,
         "cinematics": True,
         "muted": False,
-        "fullscreen": False,
+        "fullscreen": actual_fullscreen,
     }
 
     p1_choice = "thanos"
     p2_choice = "thor"
-    p2_is_ai = True  # Toggleable in Character Select between 1P vs AI and 2P Local
+    p2_is_ai = False  # Both P1 and P2 are user-operated by default (toggleable in Character Select)
 
     # Cached portraits for menus
     portrait_thanos = pygame.image.load("assets/platformer/portrait_thanos.png").convert_alpha()
@@ -190,12 +205,9 @@ async def main() -> None:
         elif action == "mute":
             settings["muted"] = not settings["muted"]
         elif action == "fullscreen":
-            settings["fullscreen"] = not settings["fullscreen"]
-            try:
-                flags = pygame.FULLSCREEN if settings["fullscreen"] else 0
-                screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), flags)
-            except Exception:
-                settings["fullscreen"] = False
+            want_full = not settings["fullscreen"]
+            screen, actual_full = set_display_mode(SCREEN_WIDTH, SCREEN_HEIGHT, fullscreen=want_full)
+            settings["fullscreen"] = actual_full
         elif action == "back":
             state = "MENU"
         apply_settings()

@@ -89,15 +89,19 @@ class UIManager:
         pth = pygame.transform.scale(portrait_thor, (210, 210))
         pt_glow = pygame.Surface((244, 244), pygame.SRCALPHA)
         pygame.draw.rect(pt_glow, (186, 62, 248, 85), pt_glow.get_rect(), border_radius=18)
-        surf.blit(pt_glow, (93, 253 + t_bob))
-        surf.blit(pt, (110, 270 + t_bob))
-        self.draw_text_shadow(surf, "THANOS", self.f_big, (238, 152, 255), (215, 512 + t_bob))
+        surf.blit(pt_glow, (93, 213 + t_bob))
+        surf.blit(pt, (110, 230 + t_bob))
+        self.draw_text_shadow(surf, "P1  THANOS", self.f_big, (238, 152, 255), (215, 470 + t_bob))
+        p1_card = self.f_xs.render("A/D Move  W Jump  E Block  F/G Hit  R/T Spec  Q SNAP", True, (228, 198, 255))
+        surf.blit(p1_card, p1_card.get_rect(center=(215, 502 + t_bob)))
 
         pth_glow = pygame.Surface((244, 244), pygame.SRCALPHA)
         pygame.draw.rect(pth_glow, (82, 214, 255, 85), pth_glow.get_rect(), border_radius=18)
-        surf.blit(pth_glow, (self.width - 337, 253 + th_bob))
-        surf.blit(pth, (self.width - 320, 270 + th_bob))
-        self.draw_text_shadow(surf, "THOR", self.f_big, (132, 242, 255), (self.width - 215, 512 + th_bob))
+        surf.blit(pth_glow, (self.width - 337, 213 + th_bob))
+        surf.blit(pth, (self.width - 320, 230 + th_bob))
+        self.draw_text_shadow(surf, "P2  THOR", self.f_big, (132, 242, 255), (self.width - 215, 470 + th_bob))
+        p2_card = self.f_xs.render("Arrows Move  / Block  J/K Hit  L/I Spec  U THUNDER", True, (176, 242, 255))
+        surf.blit(p2_card, p2_card.get_rect(center=(self.width - 215, 502 + th_bob)))
 
         # Hero title
         self.draw_text_shadow(surf, "THANOS", self.f_hero, (226, 118, 255), (self.width // 2 - 175, 132))
@@ -267,14 +271,57 @@ class UIManager:
             pygame.draw.rect(warn, (220, 28, 38, int(42 + 48 * pulse)), warn.get_rect(), width=18)
             surf.blit(warn, (0, 0))
 
-        # Compact bottom control reminder strip
-        strip = pygame.Surface((self.width - 80, 30), pygame.SRCALPHA)
-        pygame.draw.rect(strip, (10, 8, 24, 165), strip.get_rect(), border_radius=8)
-        surf.blit(strip, (40, self.height - 40))
-        p1_txt = self.f_xs.render("P1: A/D Move • W Jump • E Block • F/G Atk • R/T Spec • Q ULT", True, (230, 185, 255))
-        p2_txt = self.f_xs.render(f"{'AI' if p2.is_ai else 'P2'}: Arrows • / Block • J/K Atk • L/I Spec • U ULT", True, (150, 238, 255))
-        surf.blit(p1_txt, (58, self.height - 32))
-        surf.blit(p2_txt, p2_txt.get_rect(right=self.width - 58, top=self.height - 32))
+        # Clear two-row keycap controls bar so both players can read every key name easily
+        strip = pygame.Surface((self.width - 40, 74), pygame.SRCALPHA)
+        pygame.draw.rect(strip, (10, 8, 26, 200), strip.get_rect(), border_radius=10)
+        pygame.draw.rect(strip, (138, 118, 192, 110), strip.get_rect(), width=1, border_radius=10)
+        surf.blit(strip, (20, self.height - 84))
+
+        def draw_key_row(y: int, tag: str, color: tuple[int, int, int], pairs: list[tuple[str, str]]) -> None:
+            x = 34
+            tag_s = self.f_xs.render(tag, True, color)
+            surf.blit(tag_s, (x, y + 4))
+            x += max(96, tag_s.get_width() + 14)
+            for key_lbl, action_lbl in pairs:
+                ks = self.f_xs.render(key_lbl, True, (255, 252, 240))
+                badge = pygame.Rect(x, y, ks.get_width() + 12, 22)
+                pygame.draw.rect(surf, (46, 34, 78), badge, border_radius=5)
+                pygame.draw.rect(surf, color, badge, width=1, border_radius=5)
+                surf.blit(ks, ks.get_rect(center=badge.center))
+                x = badge.right + 5
+                acs = self.f_xs.render(action_lbl, True, (226, 220, 244))
+                surf.blit(acs, (x, y + 4))
+                x += acs.get_width() + 14
+
+        p1_is_thanos = p1.char_id == "thanos"
+        p1_pairs = [
+            ("A/D", "Move"),
+            ("W", "Jump"),
+            ("S", "Crouch"),
+            ("E", "Block"),
+            ("SHIFT", "Dodge"),
+            ("F", "Punch" if p1_is_thanos else "Strike"),
+            ("G", "Smash" if p1_is_thanos else "Slam"),
+            ("R", "Blast" if p1_is_thanos else "Throw"),
+            ("T", "Warp/Grab" if p1_is_thanos else "Bolt"),
+            ("Q", "SNAP!" if p1_is_thanos else "THUNDER!"),
+        ]
+        p2_is_thanos = p2.char_id == "thanos"
+        p2_pairs = [
+            ("←/→", "Move"),
+            ("↑", "Jump"),
+            ("↓", "Crouch"),
+            ("R-SHIFT /", "Block"),
+            ("M", "Dodge"),
+            ("J", "Punch" if p2_is_thanos else "Strike"),
+            ("K", "Smash" if p2_is_thanos else "Slam"),
+            ("L", "Blast" if p2_is_thanos else "Throw"),
+            ("I", "Warp/Grab" if p2_is_thanos else "Bolt"),
+            ("U", "SNAP!" if p2_is_thanos else "THUNDER!"),
+        ]
+        draw_key_row(self.height - 74, f"P1 {p1.display_name}", p1.accent_color, p1_pairs)
+        p2_label = f"{'AI' if p2.is_ai else 'P2'} {p2.display_name}"
+        draw_key_row(self.height - 44, p2_label, p2.accent_color, p2_pairs)
 
     def _draw_fighter_hud(self, surf: pygame.Surface, f: Fighter, is_left: bool, elapsed: float) -> None:
         port_size = 86
@@ -334,22 +381,30 @@ class UIManager:
             pygame.draw.rect(surf, ecol, (ex, en_rect.y + 1, ew, en_rect.h - 2), border_radius=4)
         pygame.draw.rect(surf, (175, 165, 220), en_rect, width=1, border_radius=5)
         if ult_ready:
-            ut = self.f_xs.render("★ ULTIMATE READY ★", True, (255, 232, 96))
-            surf.blit(ut, (bar_x + 4, 92) if is_left else ut.get_rect(right=bar_x + bar_w - 4, top=92))
+            ut = self.f_xs.render("★ ULT READY ★", True, (255, 232, 96))
+            surf.blit(ut, (bar_x + 2, 95) if is_left else ut.get_rect(right=bar_x + bar_w - 2, top=95))
 
-        # Compact Cooldown Indicators (HVY / SP1 / SP2 / ULT)
+        # Compact Cooldown Indicators with clear key names!
+        if f.player_id == 1:
+            keys_map = ("G", "R", "T", "Q")
+        else:
+            keys_map = ("K", "L", "I", "U")
+        names_map = ("SMASH", "BLAST", "WARP", "SNAP") if f.char_id == "thanos" else ("SLAM", "THROW", "BOLT", "ULT")
         cds = [
-            ("HVY", f.heavy_cd <= 0),
-            ("SP1", f.special1_cd <= 0),
-            ("SP2", f.special2_cd <= 0),
-            ("ULT", ult_ready),
+            (f"{keys_map[0]}:{names_map[0]}", f.heavy_cd <= 0),
+            (f"{keys_map[1]}:{names_map[1]}", f.special1_cd <= 0),
+            (f"{keys_map[2]}:{names_map[2]}", f.special2_cd <= 0),
+            (f"{keys_map[3]}:{names_map[3]}", ult_ready),
         ]
-        start_x = (bar_x + bar_w - 224) if is_left else bar_x
+        pill_w = 68
+        gap = 4
+        total_w = pill_w * 4 + gap * 3
+        start_x = (bar_x + bar_w - total_w) if is_left else bar_x
         for i, (lbl, ready) in enumerate(cds):
-            r = pygame.Rect(start_x + i * 56, 92, 52, 20)
+            r = pygame.Rect(start_x + i * (pill_w + gap), 92, pill_w, 22)
             pygame.draw.rect(surf, accent if ready else (36, 30, 52), r, border_radius=5)
             pygame.draw.rect(surf, (255, 250, 240) if ready else (92, 82, 118), r, width=1, border_radius=5)
-            lt = self.f_xs.render(lbl, True, (18, 12, 28) if ready else (150, 142, 175))
+            lt = self.f_xs.render(lbl, True, (16, 10, 26) if ready else (150, 142, 175))
             surf.blit(lt, lt.get_rect(center=r.center))
 
         # Active combo counter
