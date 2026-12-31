@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THOR VS THANOS — 3D Character Pipeline Viewer</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #090616; color: #f4efff; font-family: system-ui, sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #hud { position: fixed; top: 16px; left: 16px; max-width: 460px; background: rgba(14, 10, 28, 0.86); border: 1px solid rgba(168, 139, 250, 0.45); border-radius: 12px; padding: 14px 16px; backdrop-filter: blur(8px); }
+    #hud h1 { margin: 0 0 6px; font-size: 16px; letter-spacing: 0.08em; color: #fde047; }
+    #status { font-size: 13px; line-height: 1.45; color: #d8d0ef; }
+    #controls { position: fixed; bottom: 16px; left: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+    button { background: #1e1636; color: #f4efff; border: 1px solid #a855f7; border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 12px; }
+    button:hover { background: #312058; }
+    code { color: #7ce8ff; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="hud">
+    <h1>3D CHARACTER PIPELINE</h1>
+    <div id="status">Loading manifest...</div>
+  </div>
+  <div id="controls">
+    <button data-shot="wide">Wide Arena</button>
+    <button data-shot="thanos_closeup">Thanos Close-Up</button>
+    <button data-shot="thor_closeup">Thor Close-Up</button>
+    <button data-quality="high">High</button>
+    <button data-quality="medium">Medium</button>
+    <button data-quality="low">Low</button>
+  </div>
+  <script type="module">
+    import { ThorThanos3DPipeline } from './character_pipeline.js';
+
+    const canvas = document.getElementById('scene');
+    const status = document.getElementById('status');
+    const pipeline = new ThorThanos3DPipeline(canvas, 'high');
+
+    const fit = () => pipeline.resize(window.innerWidth, window.innerHeight);
+    window.addEventListener('resize', fit);
+    fit();
+
+    for (const btn of document.querySelectorAll('button[data-shot]')) {
+      btn.addEventListener('click', () => pipeline.setIntroCamera(btn.dataset.shot));
+    }
+    for (const btn of document.querySelectorAll('button[data-quality]')) {
+      btn.addEventListener('click', () => pipeline.setQuality(btn.dataset.quality));
+    }
+
+    (async () => {
+      try {
+        await pipeline.loadManifest('../assets/models/character_manifest.json');
+        const results = await Promise.all([
+          pipeline.loadCharacter('thanos', -1.6, Math.PI * 0.25),
+          pipeline.loadCharacter('thor', 1.6, -Math.PI * 0.25),
+        ]);
+        const missing = results.flatMap(r => r.missing || []);
+        if (results.every(r => !r.ok)) {
+          status.innerHTML =
+            '<strong>Awaiting rigged 3D GLB assets.</strong><br>' +
+            'No photorealistic meshes were fabricated. Place licensed rigged models at:<br>' +
+            missing.map(m => `<code>${m}</code>`).join('<br>');
+        } else {
+          status.textContent = missing.length
+            ? `Loaded with missing optional LODs: ${missing.join(', ')}`
+            : 'Both 3D PBR characters loaded cleanly.';
+        }
+      } catch (err) {
+        status.textContent = `Pipeline diagnostic: ${err.message}`;
+      }
+    })();
+
+    let last = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      pipeline.update(dt);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

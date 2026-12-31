@@ -1,0 +1,152 @@
+{
+  "schema_version": "1.0",
+  "engine_status": {
+    "current_runtime": "Python pygame 2D + pygbag WebAssembly (build/web/)",
+    "target_3d_runtime": "Three.js WebGL2 (web3d/) — pipeline ready, awaiting licensed rigged GLB/GLTF models",
+    "missing_assets_note": "Photorealistic Endgame-quality Thor and Thanos 3D models, PBR textures, and skeletal/facial rigs cannot be authored procedurally inside this environment and are not present in this repository."
+  },
+  "shared_requirements": {
+    "format": "glTF 2.0 Binary (.glb) with Draco mesh compression (KHR_draco_mesh_compression)",
+    "coordinate_system": "Y-up, right-handed, facing +Z, 1 unit = 1 meter",
+    "pbr_workflow": "Metallic-Roughness (glTF 2.0 core) + optional KHR_materials_volume / sheen / clearcoat / subsurface approximation",
+    "texture_sets": {
+      "high": "2048x2048 (4K hero close-up head/gauntlet optional)",
+      "medium": "1024x1024",
+      "low": "512x512"
+    },
+    "required_maps": [
+      "albedo_srgb (Base Color)",
+      "normal_opengl (Tangent-space Normal)",
+      "orm_linear (R=AO, G=Roughness, B=Metallic)",
+      "emissive_srgb (eyes, Infinity Stones, lightning runes)"
+    ],
+    "optional_maps": [
+      "sss_thickness_linear (skin subsurface scattering)",
+      "hair_alpha_anisotropy (Thor strand hair cards)"
+    ],
+    "required_animation_clips": [
+      "idle",
+      "walk",
+      "run",
+      "jump",
+      "fall",
+      "land",
+      "dodge",
+      "block",
+      "light_1",
+      "light_2",
+      "light_3",
+      "heavy",
+      "air_attack",
+      "special_1",
+      "special_2",
+      "hit_react",
+      "knockback",
+      "knockdown",
+      "getup",
+      "ultimate",
+      "victory",
+      "defeat"
+    ],
+    "required_facial_morph_targets": [
+      "blink_l",
+      "blink_r",
+      "eye_look_x",
+      "eye_look_y",
+      "brow_angry",
+      "brow_focus",
+      "pain_wince",
+      "mouth_open",
+      "smirk"
+    ],
+    "skeleton_convention": "Humanoid rig with root motion bone + Twist bones + Weapon_R / Weapon_L socket bones"
+  },
+  "characters": {
+    "thor": {
+      "target_height_meters": 1.92,
+      "lod_paths": {
+        "lod0": "../assets/models/thor/thor_lod0.glb",
+        "lod1": "../assets/models/thor/thor_lod1.glb",
+        "lod2": "../assets/models/thor/thor_lod2.glb"
+      },
+      "weapon_path": "../assets/models/thor/mjolnir.glb",
+      "poly_budget_tris": {
+        "lod0": 55000,
+        "lod1": 24000,
+        "lod2": 9000
+      },
+      "materials": [
+        "Mat_Thor_Skin (SSS, pores, normal/roughness)",
+        "Mat_Thor_Hair_Cards (alpha-tested strands, wind bone chain)",
+        "Mat_Thor_Beard",
+        "Mat_Thor_Eyes (cornea clearcoat + emissive lightning mask)",
+        "Mat_Thor_Armor_Metal (scratched dark steel, engraved discs)",
+        "Mat_Thor_Leather_Fabric (cape, straps, gloves, boots)",
+        "Mat_Mjolnir_Uru (metallic hammered engraving + rune emissive)"
+      ],
+      "secondary_physics_bones": [
+        "Hair_Chain_01..04",
+        "Cape_L_01..04",
+        "Cape_C_01..04",
+        "Cape_R_01..04",
+        "Tunic_Skirt_01..03"
+      ],
+      "lighting_profile": {
+        "key_color": "#b8e6ff",
+        "rim_color": "#38bdf8",
+        "accent_point": "#e0f7ff"
+      },
+      "material_hooks": {
+        "emissive_eyes": "Mat_Thor_Eyes",
+        "armor_lightning_flash": "Mat_Thor_Armor_Metal"
+      }
+    },
+    "thanos": {
+      "target_height_meters": 2.52,
+      "lod_paths": {
+        "lod0": "../assets/models/thanos/thanos_lod0.glb",
+        "lod1": "../assets/models/thanos/thanos_lod1.glb",
+        "lod2": "../assets/models/thanos/thanos_lod2.glb"
+      },
+      "weapon_path": "../assets/models/thanos/infinity_gauntlet.glb",
+      "poly_budget_tris": {
+        "lod0": 68000,
+        "lod1": 28000,
+        "lod2": 10000
+      },
+      "materials": [
+        "Mat_Thanos_Skin (purple skin, pores, chin grooves, SSS)",
+        "Mat_Thanos_Eyes (cornea clearcoat, gold-tinted sclera/iris)",
+        "Mat_Thanos_Teeth_Lips",
+        "Mat_Thanos_Armor_Gold (battle-worn scratches, edge wear)",
+        "Mat_Thanos_Armor_Undersuit (dark metallic weave/leather)",
+        "Mat_Gauntlet_Gold (articulated finger bones, micro-scratches)",
+        "Mat_Stone_Power (#d946ef)",
+        "Mat_Stone_Space (#38bdf8)",
+        "Mat_Stone_Reality (#ef4444)",
+        "Mat_Stone_Soul (#f97316)",
+        "Mat_Stone_Time (#22c55e)",
+        "Mat_Stone_Mind (#fde047)"
+      ],
+      "secondary_physics_bones": [
+        "Pauldron_L",
+        "Pauldron_R",
+        "Fauld_Front_01..02",
+        "Fauld_Back_01..02"
+      ],
+      "lighting_profile": {
+        "key_color": "#f5c46b",
+        "rim_color": "#a855f7",
+        "accent_point": "#d946ef"
+      },
+      "infinity_stone_meshes": [
+        "Stone_Power",
+        "Stone_Space",
+        "Stone_Reality",
+        "Stone_Soul",
+        "Stone_Time",
+        "Stone_Mind"
+      ]
+    }
+  }
+}
