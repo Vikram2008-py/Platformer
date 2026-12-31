@@ -178,7 +178,7 @@ function show_infobox() {
 
 </script>
 
-    <title>Thanos Platformer</title>
+    <title>THOR VS THANOS — Cosmic Battle</title>
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -237,11 +237,153 @@ function show_infobox() {
         }
 
         body {
-            font-family: arial;
+            font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
             margin: 0;
             padding: 0;
             overflow: hidden;
-            background-color: #080612;
+            background: #05030c;
+            color: #f4efff;
+        }
+        /* Cinematic console boot overlay — fades out once pygbag canvas starts */
+        #transfer {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background:
+                radial-gradient(circle at 24% 48%, rgba(56, 189, 248, 0.22), transparent 45%),
+                radial-gradient(circle at 76% 52%, rgba(168, 85, 247, 0.26), transparent 46%),
+                radial-gradient(circle at 50% 50%, #120926 0%, #05030c 72%);
+            z-index: 9000;
+            overflow: hidden;
+        }
+        #transfer::before {
+            content: "";
+            position: absolute;
+            width: 140vmax;
+            height: 140vmax;
+            background-image:
+                radial-gradient(2px 2px at 14% 22%, rgba(255,255,255,0.85), transparent),
+                radial-gradient(1.5px 1.5px at 28% 72%, rgba(124,232,255,0.8), transparent),
+                radial-gradient(2px 2px at 66% 18%, rgba(232,140,255,0.85), transparent),
+                radial-gradient(1.5px 1.5px at 84% 66%, rgba(255,255,255,0.75), transparent),
+                radial-gradient(1px 1px at 42% 38%, rgba(255,255,255,0.7), transparent),
+                radial-gradient(2px 2px at 56% 82%, rgba(253,224,71,0.7), transparent);
+            animation: driftStars 28s linear infinite;
+            pointer-events: none;
+        }
+        @keyframes driftStars {
+            from { transform: rotate(0deg) scale(1); }
+            to { transform: rotate(360deg) scale(1.06); }
+        }
+        .boot-logo {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            align-items: baseline;
+            gap: clamp(14px, 3vw, 38px);
+            font-weight: 900;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+            animation: logoReveal 1.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes logoReveal {
+            from { opacity: 0; transform: translateY(22px) scale(0.92); filter: blur(6px); }
+            to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+        }
+        .boot-thor {
+            font-size: clamp(36px, 6.5vw, 82px);
+            background: linear-gradient(180deg, #ffffff 0%, #9ce8ff 52%, #1d8cd8 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            filter: drop-shadow(0 0 22px rgba(56, 189, 248, 0.78));
+        }
+        .boot-vs {
+            font-size: clamp(22px, 3.2vw, 42px);
+            background: linear-gradient(180deg, #fff6c2 0%, #f5b935 60%, #a86b12 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            filter: drop-shadow(0 0 18px rgba(253, 224, 71, 0.65));
+        }
+        .boot-thanos {
+            font-size: clamp(36px, 6.5vw, 82px);
+            background: linear-gradient(180deg, #ffe8ff 0%, #d87bff 52%, #7c22ce 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            filter: drop-shadow(0 0 22px rgba(192, 72, 255, 0.78));
+        }
+        .boot-sub {
+            position: relative;
+            z-index: 2;
+            font-size: clamp(11px, 1.3vw, 15px);
+            letter-spacing: 0.34em;
+            color: rgba(232, 224, 255, 0.8);
+            margin-bottom: 34px;
+            text-align: center;
+        }
+        .boot-ring {
+            position: relative;
+            z-index: 2;
+            width: 58px;
+            height: 58px;
+            border-radius: 50%;
+            border: 3px solid rgba(255, 255, 255, 0.08);
+            border-top-color: #38bdf8;
+            border-right-color: #d946ef;
+            box-shadow: 0 0 24px rgba(168, 85, 247, 0.45);
+            animation: spinRing 1.05s linear infinite;
+            margin-bottom: 20px;
+        }
+        @keyframes spinRing {
+            to { transform: rotate(360deg); }
+        }
+        #status {
+            position: relative;
+            z-index: 2;
+            font-size: 13px;
+            letter-spacing: 0.24em;
+            color: #d8cfff;
+            margin-bottom: 14px;
+            text-transform: uppercase;
+        }
+        #boot-msg {
+            position: relative;
+            z-index: 2;
+            font-size: 12px;
+            letter-spacing: 0.22em;
+            color: #fde047;
+            margin-bottom: 16px;
+            min-height: 18px;
+        }
+        #progress {
+            position: relative;
+            z-index: 2;
+            width: min(420px, 76vw);
+            height: 8px;
+            appearance: none;
+            -webkit-appearance: none;
+            border: 1px solid rgba(192, 165, 255, 0.38);
+            border-radius: 999px;
+            overflow: hidden;
+            background: rgba(20, 14, 38, 0.9);
+            box-shadow: 0 0 18px rgba(139, 92, 246, 0.35);
+        }
+        #progress::-webkit-progress-bar { background: rgba(20, 14, 38, 0.9); }
+        #progress::-webkit-progress-value { background: linear-gradient(90deg, #38bdf8, #fde047, #d946ef); }
+        #progress::-moz-progress-bar { background: linear-gradient(90deg, #38bdf8, #fde047, #d946ef); }
+        #infobox {
+            background: rgba(14, 10, 30, 0.92);
+            color: #fde047;
+            border: 1px solid rgba(196, 165, 255, 0.55);
+            border-radius: 10px;
+            box-shadow: 0 0 28px rgba(168, 85, 247, 0.45);
+            letter-spacing: 0.08em;
         }
 
         .topright{
@@ -292,12 +434,37 @@ function show_infobox() {
 <body>
 
     <div id="transfer" align=center>
-<!--        <div class="spinner" id='spinner'></div> -->
+        <div class="boot-logo">
+            <span class="boot-thor">THOR</span>
+            <span class="boot-vs">VS</span>
+            <span class="boot-thanos">THANOS</span>
+        </div>
+        <div class="boot-sub">THE FATE OF THE UNIVERSE IS IN YOUR HANDS</div>
+        <div class="boot-ring"></div>
+        <div id="boot-msg">INITIALIZING BATTLEFIELD...</div>
         <div class="emscripten" id="status">Downloading...</div>
         <div class="emscripten">
             <progress value="0" max="100" id="progress"></progress>
         </div>
     </div>
+    <script>
+      (() => {
+        const msgs = [
+          "INITIALIZING BATTLEFIELD...",
+          "SUMMONING THE GOD OF THUNDER...",
+          "ACTIVATING THE INFINITY GAUNTLET...",
+          "PREPARING FOR COMBAT..."
+        ];
+        let idx = 0;
+        const el = document.getElementById("boot-msg");
+        const timer = setInterval(() => {
+          const tr = document.getElementById("transfer");
+          if (!tr || tr.hidden) { clearInterval(timer); return; }
+          idx = (idx + 1) % msgs.length;
+          if (el) el.textContent = msgs[idx];
+        }, 1600);
+      })();
+    </script>
 
 
 
