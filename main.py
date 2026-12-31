@@ -40,8 +40,23 @@ DASH_COOLDOWN = 0.45      # Seconds
 
 # Sprite dimensions
 CHAR_SIZE = (70, 70)
+GUN_SIZE = (44, 19)
 SCARF_NODES = 7
 SCARF_SEGMENT_LEN = 6.2
+
+# Blaster / Projectile tuning
+FIRE_COOLDOWN = 0.16      # Seconds between shots
+BULLET_SPEED = 15.0       # Speed per 90 Hz tick
+BULLET_LIFETIME = 1.6     # Seconds before despawn
+BULLET_MAX_COUNT = 32
+INFINITY_COLORS = [
+    (217, 70, 239),       # Power (Purple)
+    (56, 189, 248),       # Space (Cyan)
+    (239, 68, 68),        # Reality (Red)
+    (249, 115, 22),       # Soul (Orange)
+    (34, 197, 94),        # Time (Green)
+    (253, 224, 71),       # Mind (Gold)
+]
 
 
 # ---------------------------------------------------------------------------
@@ -142,6 +157,52 @@ class Afterimage:
     def __init__(self, surf: pygame.Surface, midbottom: tuple[int, int], life: float = 0.17) -> None:
         self.surf = surf
         self.midbottom = midbottom
+        self.life = life
+        self.max_life = life
+
+
+class Bullet:
+    """Fast glowing Infinity-energy projectile fired from Thanos's blaster."""
+
+    __slots__ = ("x", "y", "vx", "vy", "angle", "color", "life", "max_life", "trail")
+
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        angle: float,
+        color: tuple[int, int, int],
+        speed: float = BULLET_SPEED,
+        life: float = BULLET_LIFETIME,
+    ) -> None:
+        self.x = x
+        self.y = y
+        self.angle = angle
+        self.vx = math.cos(angle) * speed
+        self.vy = math.sin(angle) * speed
+        self.color = color
+        self.life = life
+        self.max_life = life
+        self.trail: list[tuple[float, float]] = [(x, y)]
+
+
+class MuzzleFlash:
+    __slots__ = ("x", "y", "angle", "color", "life", "max_life", "size")
+
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        angle: float,
+        color: tuple[int, int, int],
+        size: float = 16.0,
+        life: float = 0.065,
+    ) -> None:
+        self.x = x
+        self.y = y
+        self.angle = angle
+        self.color = color
+        self.size = size
         self.life = life
         self.max_life = life
 
@@ -260,6 +321,11 @@ async def main() -> None:
     fall_right = load_image("fall.png", alpha=True)
     fall_left = pygame.transform.flip(fall_right, True, False)
 
+    # Pixel-art cosmic blaster (nearest-neighbor scale keeps crisp edges)
+    gun_raw = pygame.image.load(str(ASSETS_DIR / "gun.png")).convert_alpha()
+    gun_right = pygame.transform.scale(gun_raw, GUN_SIZE)
+    gun_left_vflip = pygame.transform.flip(gun_right, False, True)
+
     # Tinted ghost silhouettes (Power Purple & Mind Gold) for dash & double jump
     ghost_violet_jump_r = make_ghost_tint(jump_right, (217, 110, 255))
     ghost_violet_jump_l = make_ghost_tint(jump_left, (217, 110, 255))
@@ -293,6 +359,7 @@ async def main() -> None:
             ("A/D", "Move"),
             ("SPACE", "Jump ×2"),
             ("SHIFT", "Dash"),
+            ("F/CLICK", "Shoot"),
             ("S", "Drop"),
             ("R", "Reset"),
         ]
@@ -317,10 +384,11 @@ async def main() -> None:
         return surf
 
     controls_hint = build_controls_hint()
-    hud_bg = pygame.Surface((164, 52), pygame.SRCALPHA)
+    hud_bg = pygame.Surface((164, 74), pygame.SRCALPHA)
     draw_rounded_panel(hud_bg, hud_bg.get_rect(), (16, 18, 40, 175), (168, 139, 250, 130), radius=12)
     hud_jump_label = title_font.render("JUMP", True, (210, 200, 245))
     hud_dash_label = title_font.render("DASH", True, (210, 200, 245))
+    hud_gun_label = title_font.render("GUN", True, (210, 200, 245))
 
     # Player state
     char_x = float(START_POS[0])
@@ -362,6 +430,16 @@ async def main() -> None:
     particles: list[Particle] = []
     rings: list[RingEffect] = []
     afterimages: list[Afterimage] = []
+    bullets: list[Bullet] = []
+    muzzle_flashes: list[MuzzleFlash] = []
+
+    # Weapon state
+    fire_cooldown = 0.0
+    gun_recoil = 0.0
+    gun_kick_angle = 0.0
+    aim_angle = 0.0
+    mouse_aim_active = False
+    shot_color_idx = 0
 
     def add_shake(magnitude: float, duration: float = 0.12) -> None:
         nonlocal shake_mag, shake_timer
@@ -386,14 +464,6 @@ async def main() -> None:
 
     def spawn_spark_burst(x: float, y: float, count: int, direction: int = 0) -> None:
         # 6 Infinity Stone colors (Power, Space, Reality, Soul, Time, Mind)
-        palette = [
-            (217, 70, 239),
-            (56, 189, 248),
-            (239, 68, 68),
-            (249, 115, 22),
-            (34, 197, 94),
-            (253, 224, 71),
-        ]
         for _ in range(count):
             base_vx = -direction * rng.uniform(1.8, 5.2) if direction else rng.uniform(-3.6, 3.6)
             particles.append(
@@ -404,7 +474,7 @@ async def main() -> None:
                     vy=rng.uniform(-2.6, 2.2),
                     size=rng.uniform(2.5, 5.0),
                     life=rng.uniform(0.18, 0.36),
-                    color=rng.choice(palette),
+                    color=rng.choice(INFINITY_COLORS),
                     gravity=0.03,
                 )
             )
@@ -435,9 +505,81 @@ async def main() -> None:
         scale_y = 0.78
         tilt_angle = 0.0
         scarf.reset(char_x - facing * 12, char_bottom - 38, facing)
+        bullets.clear()
+        muzzle_flashes.clear()
         if with_effect:
             rings.append(RingEffect(char_x, char_bottom - 20, 46, 0.32, (167, 139, 250), flatten=0.9))
             spawn_spark_burst(char_x, char_bottom - 28, 14)
+
+    def get_gun_anchor(bounce_y: int = 0) -> tuple[float, float]:
+        """Hand/shoulder pivot where Thanos holds the blaster."""
+        return (char_x + facing * 10.0, char_bottom - 26.0 - bounce_y)
+
+    def get_muzzle_pos(angle: float, bounce_y: int = 0, recoil_offset: float = 0.0) -> tuple[float, float]:
+        """Compute exact cyan emitter tip coordinates for any aim angle."""
+        ax, ay = get_gun_anchor(bounce_y)
+        up_sign = 1.0 if math.cos(angle) >= 0 else -1.0
+        cos_a = math.cos(angle)
+        sin_a = math.sin(angle)
+        forward = 31.0 - recoil_offset
+        up = 4.0
+        mx = ax + cos_a * forward + sin_a * up_sign * up
+        my = ay + sin_a * forward - cos_a * up_sign * up
+        return (mx, my)
+
+    def fire_gun(angle: float, bounce_y: int = 0) -> None:
+        nonlocal fire_cooldown, gun_recoil, gun_kick_angle, shot_color_idx, vx
+        color = INFINITY_COLORS[shot_color_idx % len(INFINITY_COLORS)]
+        shot_color_idx = (shot_color_idx + 1) % len(INFINITY_COLORS)
+
+        mx, my = get_muzzle_pos(angle, bounce_y=bounce_y, recoil_offset=gun_recoil)
+        if len(bullets) >= BULLET_MAX_COUNT:
+            bullets.pop(0)
+        bullets.append(Bullet(mx, my, angle, color))
+        muzzle_flashes.append(MuzzleFlash(mx, my, angle, color))
+
+        fire_cooldown = FIRE_COOLDOWN
+        gun_recoil = 8.5
+        gun_kick_angle = 13.0
+        add_shake(2.2, 0.08)
+
+        # Crisp micro kickback opposite the shot direction (subtle, feels punchy)
+        if dash_timer <= 0:
+            vx -= math.cos(angle) * (0.45 if on_ground else 0.75)
+
+        # Muzzle sparks & tiny shockwave puff
+        cos_a = math.cos(angle)
+        sin_a = math.sin(angle)
+        for _ in range(6):
+            spread = rng.uniform(-0.45, 0.45)
+            spd = rng.uniform(2.0, 5.2)
+            pa = angle + spread
+            particles.append(
+                Particle(
+                    x=mx,
+                    y=my,
+                    vx=math.cos(pa) * spd,
+                    vy=math.sin(pa) * spd,
+                    size=rng.uniform(2.2, 4.2),
+                    life=rng.uniform(0.12, 0.24),
+                    color=color if rng.random() < 0.7 else (255, 250, 225),
+                    gravity=0.02,
+                )
+            )
+        # Small smoke puff floating upward from the barrel
+        particles.append(
+            Particle(
+                x=mx - cos_a * 4.0,
+                y=my - sin_a * 4.0,
+                vx=-cos_a * 0.6 + rng.uniform(-0.5, 0.5),
+                vy=-rng.uniform(0.9, 1.8),
+                size=rng.uniform(3.2, 5.0),
+                life=rng.uniform(0.20, 0.34),
+                color=(226, 220, 245),
+                gravity=-0.02,
+            )
+        )
+        rings.append(RingEffect(mx, my, 20, 0.16, color, flatten=0.95))
 
     def do_jump(is_double: bool) -> None:
         nonlocal vy, on_ground, current_platform, coyote_timer, jump_buffer_timer, jumps_left
@@ -522,6 +664,8 @@ async def main() -> None:
         jump_just_released = False
         dash_just_pressed = False
         drop_just_pressed = False
+        shoot_just_pressed = False
+        mouse_shoot_event = False
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -533,6 +677,10 @@ async def main() -> None:
                 elif event.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_j, pygame.K_k, pygame.K_x):
                     dash_just_pressed = True
                     has_moved = True
+                elif event.key in (pygame.K_f, pygame.K_z, pygame.K_e, pygame.K_l, pygame.K_RETURN):
+                    shoot_just_pressed = True
+                    mouse_aim_active = False
+                    has_moved = True
                 elif event.key in (pygame.K_s, pygame.K_DOWN):
                     drop_just_pressed = True
                 elif event.key == pygame.K_r:
@@ -542,6 +690,13 @@ async def main() -> None:
             elif event.type == pygame.KEYUP:
                 if event.key in (pygame.K_SPACE, pygame.K_w, pygame.K_UP):
                     jump_just_released = True
+            elif event.type == pygame.MOUSEMOTION:
+                mouse_aim_active = True
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                shoot_just_pressed = True
+                mouse_shoot_event = True
+                mouse_aim_active = True
+                has_moved = True
 
         # Held movement input
         keys = pygame.key.get_pressed()
@@ -554,6 +709,12 @@ async def main() -> None:
             has_moved = True
         if move_dir != 0 and dash_timer <= 0:
             facing = move_dir
+
+        # Held shoot input (keyboard shoots straight; mouse aims at cursor)
+        key_shoot_held = keys[pygame.K_f] or keys[pygame.K_z] or keys[pygame.K_e] or keys[pygame.K_l] or keys[pygame.K_RETURN]
+        mouse_shoot_held = pygame.mouse.get_pressed()[0]
+        if key_shoot_held:
+            mouse_aim_active = False
 
         # Timers
         if jump_just_pressed:
@@ -568,6 +729,9 @@ async def main() -> None:
 
         dash_cooldown = max(0.0, dash_cooldown - dt)
         drop_through_timer = max(0.0, drop_through_timer - dt)
+        fire_cooldown = max(0.0, fire_cooldown - dt)
+        gun_recoil = max(0.0, gun_recoil - dt * 52.0)
+        gun_kick_angle = max(0.0, gun_kick_angle - dt * 95.0)
 
         # Drop through upper floating platforms
         if drop_just_pressed and on_ground and current_platform is not None and current_platform.droppable:
@@ -735,6 +899,57 @@ async def main() -> None:
             p.x += p.vx * step
             p.y += p.vy * step
 
+        # Current run bounce (shared between Thanos and his blaster)
+        current_bounce_y = round(abs(math.sin(run_phase)) * 4.5) if (on_ground and abs(vx) > 0.45 and dash_timer <= 0) else 0
+
+        # Update aim angle (follow cursor when mouse-aiming, else straight ahead)
+        if mouse_aim_active or mouse_shoot_held or mouse_shoot_event:
+            mx, my = pygame.mouse.get_pos()
+            ax, ay = get_gun_anchor(current_bounce_y)
+            dx = mx - ax
+            dy = my - ay
+            if dx * dx + dy * dy > 16.0:
+                aim_angle = math.atan2(dy, dx)
+                if (mouse_shoot_held or mouse_shoot_event) and dash_timer <= 0:
+                    facing = 1 if dx >= 0 else -1
+            else:
+                aim_angle = 0.0 if facing == 1 else math.pi
+        else:
+            aim_angle = 0.0 if facing == 1 else math.pi
+
+        # Fire blaster (single tap or hold for rapid cosmic shots)
+        if (shoot_just_pressed or key_shoot_held or mouse_shoot_held) and fire_cooldown <= 0:
+            fire_gun(aim_angle, bounce_y=current_bounce_y)
+
+        # Update cosmic bullets
+        for b in bullets[:]:
+            b.life -= dt
+            b.x += b.vx * step
+            b.y += b.vy * step
+            b.trail.append((b.x, b.y))
+            if len(b.trail) > 6:
+                b.trail.pop(0)
+            if rng.random() < 0.35:
+                particles.append(
+                    Particle(
+                        x=b.x + rng.uniform(-2, 2),
+                        y=b.y + rng.uniform(-2, 2),
+                        vx=-b.vx * 0.06 + rng.uniform(-0.5, 0.5),
+                        vy=-b.vy * 0.06 + rng.uniform(-0.5, 0.5),
+                        size=rng.uniform(1.8, 3.2),
+                        life=rng.uniform(0.10, 0.20),
+                        color=b.color,
+                        gravity=0.0,
+                    )
+                )
+            if b.life <= 0 or b.x < -60 or b.x > SCREEN_WIDTH + 60 or b.y < -60 or b.y > SCREEN_HEIGHT + 60:
+                bullets.remove(b)
+
+        for f in muzzle_flashes[:]:
+            f.life -= dt
+            if f.life <= 0:
+                muzzle_flashes.remove(f)
+
         for r in rings[:]:
             r.life -= dt
             if r.life <= 0:
@@ -837,6 +1052,63 @@ async def main() -> None:
         char_rect = posed_char.get_rect(midbottom=(round(char_x + ox), round(char_bottom - bounce_y + oy)))
         screen.blit(posed_char, char_rect)
 
+        # Pixel-art Cosmic Blaster anchored in Thanos's hand with recoil & aim rotation
+        cos_a = math.cos(aim_angle)
+        sin_a = math.sin(aim_angle)
+        up_sign = 1.0 if cos_a >= 0 else -1.0
+        kick_rad = math.radians(-gun_kick_angle * up_sign)
+        render_angle = aim_angle + kick_rad
+
+        ax, ay = get_gun_anchor(bounce_y)
+        gun_forward = 10.0 - gun_recoil
+        gun_up = 3.0
+        gx = ax + math.cos(render_angle) * gun_forward + math.sin(render_angle) * up_sign * gun_up
+        gy = ay + math.sin(render_angle) * gun_forward - math.cos(render_angle) * up_sign * gun_up
+
+        gun_base = gun_right if cos_a >= 0 else gun_left_vflip
+        gun_rot = pygame.transform.rotate(gun_base, -math.degrees(render_angle))
+        gun_rect = gun_rot.get_rect(center=(round(gx + ox), round(gy + oy)))
+        screen.blit(gun_rot, gun_rect)
+
+        # Muzzle flashes (bright cosmic star burst at barrel tip)
+        for f in muzzle_flashes:
+            ratio = max(0.0, f.life / f.max_life)
+            rad = max(3, round(f.size * (0.55 + 0.65 * ratio)))
+            fs = pygame.Surface((rad * 4, rad * 4), pygame.SRCALPHA)
+            fc = rad * 2
+            alpha_outer = round(210 * ratio)
+            alpha_inner = round(255 * ratio)
+            pygame.draw.circle(fs, (*f.color, alpha_outer), (fc, fc), rad)
+            pygame.draw.circle(fs, (255, 252, 232, alpha_inner), (fc, fc), max(2, rad // 2))
+            # Directional flare spike along shot line
+            tip_x = fc + round(math.cos(f.angle) * rad * 1.8)
+            tip_y = fc + round(math.sin(f.angle) * rad * 1.8)
+            pygame.draw.line(fs, (255, 252, 232, alpha_inner), (fc, fc), (tip_x, tip_y), max(2, round(4 * ratio)))
+            screen.blit(fs, fs.get_rect(center=(round(f.x + ox), round(f.y + oy))))
+
+        # Cosmic Infinity bullets & energy trails
+        for b in bullets:
+            if len(b.trail) >= 2:
+                for i in range(len(b.trail) - 1):
+                    t_ratio = (i + 1) / len(b.trail)
+                    p1 = (round(b.trail[i][0] + ox), round(b.trail[i][1] + oy))
+                    p2 = (round(b.trail[i + 1][0] + ox), round(b.trail[i + 1][1] + oy))
+                    width = max(1, round(6 * t_ratio))
+                    pygame.draw.line(screen, b.color, p1, p2, width)
+            bx = round(b.x + ox)
+            by = round(b.y + oy)
+            # Soft outer glow halo
+            glow = pygame.Surface((24, 24), pygame.SRCALPHA)
+            pygame.draw.circle(glow, (*b.color, 115), (12, 12), 10)
+            pygame.draw.circle(glow, (*b.color, 215), (12, 12), 6)
+            screen.blit(glow, (bx - 12, by - 12))
+            # Crisp elongated bright core bolt
+            tail_x = round(bx - math.cos(b.angle) * 11)
+            tail_y = round(by - math.sin(b.angle) * 11)
+            pygame.draw.line(screen, b.color, (tail_x, tail_y), (bx, by), 5)
+            pygame.draw.line(screen, (255, 253, 240), (tail_x, tail_y), (bx, by), 2)
+            pygame.draw.circle(screen, (255, 255, 248), (bx, by), 3)
+
         # -------------------------------------------------------------------
         # Minimalist HUD (Jump pips + Dash cooldown bar + Controls pill)
         # -------------------------------------------------------------------
@@ -863,6 +1135,16 @@ async def main() -> None:
             bar_color = (105, 225, 255) if (dash_cooldown <= 0 and (on_ground or air_dashes_left > 0)) else (139, 92, 246)
             pygame.draw.rect(screen, bar_color, (bar_rect.x + 1, bar_rect.y + 1, fill_w, bar_rect.height - 2), border_radius=4)
         pygame.draw.rect(screen, (150, 128, 225), bar_rect, width=1, border_radius=5)
+
+        screen.blit(hud_gun_label, (28, 65))
+        gun_bar = pygame.Rect(79, 67, 86, 10)
+        pygame.draw.rect(screen, (42, 38, 68), gun_bar, border_radius=5)
+        gun_ready_ratio = 1.0 if fire_cooldown <= 0 else max(0.0, 1.0 - fire_cooldown / FIRE_COOLDOWN)
+        gun_fill_w = round((gun_bar.width - 2) * gun_ready_ratio)
+        next_shot_color = INFINITY_COLORS[shot_color_idx % len(INFINITY_COLORS)]
+        if gun_fill_w > 0:
+            pygame.draw.rect(screen, next_shot_color, (gun_bar.x + 1, gun_bar.y + 1, gun_fill_w, gun_bar.height - 2), border_radius=4)
+        pygame.draw.rect(screen, (150, 128, 225), gun_bar, width=1, border_radius=5)
 
         if controls_alpha > 4:
             hint_copy = controls_hint.copy()

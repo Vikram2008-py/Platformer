@@ -6,6 +6,7 @@ This project is built as a browser-playable WebAssembly app using **pygbag** and
 - **Move**: `A` / `D` or `←` / `→`
 - **Jump / Double Jump**: `Space`, `W`, or `↑` *(release early for a short hop)*
 - **Dash**: `Shift`, `J`, `K`, or `X`
+- **Shoot**: `F`, `Z`, `E`, `L`, `Enter`, or **Left Click** *(hold to rapid-fire; mouse aims toward cursor)*
 - **Drop through upper platforms**: `S` or `↓`
 - **Toggle controls bar**: `H` or `Tab`
 - **Respawn**: `R`
